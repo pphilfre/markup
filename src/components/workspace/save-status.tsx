@@ -26,16 +26,16 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
   const error =
     local.status === "error" ||
     cloud.status === "error" ||
-    files.status === "error";
+    Boolean(folder && files.status === "error");
   const saving = local.status === "saving";
   const Icon = error ? AlertCircle : saving ? Loader2 : Check;
   const label =
     local.status === "error"
       ? "Device save failed"
       : error
-        ? "Sync needs attention"
+        ? (cloud.status === "error" ? "Cloud sync failed" : "Folder sync failed")
         : saving
-          ? "Saving…"
+          ? "Saving to this device…"
           : local.status === "saved"
             ? cloud.status === "synced" ? "Cloud synced" : cloud.status === "syncing" ? "Syncing changes..." : "Saved on this device"
             : "Device storage ready";
@@ -49,8 +49,8 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
         <Icon size={14} className={saving ? "animate-spin" : ""} />
         {!iconOnly && <span>{label}</span>}
       </PopoverTrigger>
-      <PopoverContent className="workspace-save-popover" align={compact ? "end" : "start"}>
-        <h3>Where your work is saved</h3>
+      <PopoverContent aria-label="Save status" className="workspace-save-popover" align={compact ? "end" : "start"}>
+        <h3>Save status</h3>
         <div>
           <HardDrive size={16} />
           <p>
@@ -60,7 +60,7 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
                 ? local.error
                 : local.savedAt
                   ? `Last saved at ${new Date(local.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                  : "Changes save automatically on this device."}
+                  : "Autosave is on."}
             </span>
           </p>
         </div>
@@ -80,14 +80,16 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
             <strong>Cloud sync</strong>
             <span>
               {cloud.status === "error"
-                ? "Cloud sync failed. Your device copy is separate."
+                ? "Sync failed."
                 : cloud.status === "synced"
                   ? "Up to date"
                   : cloud.status === "syncing"
                     ? "Syncing changes…"
                     : cloud.status === "offline"
-                      ? "Offline. Changes will sync when connected."
-                      : "Sign in to sync across devices."}
+                      ? "Waiting for a connection"
+                      : cloud.status === "disabled"
+                        ? "Off"
+                        : "Sign in to sync across devices."}
             </span>
           </p>
         </div>
@@ -112,9 +114,6 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
             </p>
           </div>
         )}
-        <p className="save-popover-footnote">
-          A device save, cloud sync, and a folder mirror are separate copies.
-        </p>
       </PopoverContent>
     </Popover>
   );

@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useId, useMemo } from "react";
 import {
   Settings,
+  Check,
+  Plus,
   X,
   Palette,
   User,
@@ -17,7 +19,6 @@ import {
   Download,
   Upload,
   RotateCcw,
-  Trash2,
   HardDrive,
   Timer,
   Info,
@@ -29,14 +30,20 @@ import {
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import { apiBase, getClientAuthToken, openExternal, signOut, isDocker, isTauri } from "@/lib/tauri";
-import { useEditorStore, flushLocalSave, DEFAULT_SETTINGS, type Settings as SettingsType } from "@/lib/store";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { apiBase, getClientAuthToken, openExternal, signIn, isDocker, isTauri } from "@/lib/tauri";
+import { useAuthState } from "@/components/convex-client-provider";
+import { useEditorStore, flushLocalSave, DEFAULT_SETTINGS, type Settings as SettingsType, type Tab } from "@/lib/store";
+import { migrateProjectData } from "@/lib/projects";
+import { readWorkspaceFile, WORKSPACE_IMPORT_ACCEPT, WORKSPACE_IMPORT_EVENT, type WorkspaceImportRequest } from "@/lib/workspace-file-import";
+import { getCaptureContext } from "@/lib/project-actions";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader, DialogFooter } from "@/components/ui/dialog";
 import { EditorGuideContent } from "@/components/shell/editor-guide-content";
 import { REPLAY_TUTORIAL_EVENT } from "@/components/shell/first-run-dialog";
 import { WorkOsWidgets, UserProfile, UserSessions, UserSecurity } from "@workos-inc/widgets";
 import { getUpdateState, subscribeToUpdateState, downloadUpdate, installUpdate } from "@/lib/tauri-updater";
 import { checkForDockerUpdate, getDockerUpdateDocsUrl, getDockerUpdateState, subscribeToDockerUpdateState } from "@/lib/docker-updater";
+import { getDbProvider } from "@/lib/db-provider";
+import { normalizeConvexServerUrl } from "@/lib/server-url";
 import packageJson from "../../../package.json";
 
 // ---------------------------------------------------------------------------
@@ -77,7 +84,6 @@ const FONT_OPTIONS = [
 ];
 
 const SYSTEM_FONT_CACHE_KEY = "markup-system-font-cache-v1";
-const CUSTOM_FONT_CACHE_KEY = "markup-custom-font-cache-v1";
 
 function readCachedSystemFonts(): string[] {
   if (typeof window === "undefined") return [];
@@ -144,8 +150,8 @@ function RangeRow({
   onChange: (v: number) => void;
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <span className="text-xs text-muted-foreground w-40 shrink-0">{label}</span>
+    <label className="settings-range-row">
+      <span>{label}</span>
       <input
         type="range"
         min={min}
@@ -153,12 +159,12 @@ function RangeRow({
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="flex-1 h-1.5 accent-primary cursor-pointer"
+        className="h-1.5 w-full min-w-0 cursor-pointer accent-primary"
       />
-      <span className="text-xs text-muted-foreground w-14 text-right tabular-nums">
+      <span aria-hidden className="settings-range-value">
         {value}{unit}
       </span>
-    </div>
+    </label>
   );
 }
 
@@ -173,29 +179,26 @@ function ToggleRow({
   checked: boolean;
   onChange: (v: boolean) => void;
 }) {
+  const id = useId();
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="flex flex-col">
-        <span className="text-xs text-foreground">{label}</span>
+    <label className="settings-toggle-row" htmlFor={id}>
+      <span>
+        <span id={id + "-label"} className="settings-control-label">{label}</span>
         {description && (
-          <span className="text-[11px] text-muted-foreground">{description}</span>
+          <span id={id + "-description"} className="settings-control-description">{description}</span>
         )}
-      </div>
-      <button
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
-          checked ? "bg-primary" : "bg-muted"
-        )}
-      >
-        <span
-          className={cn(
-            "pointer-events-none block h-3.5 w-3.5 rounded-full bg-background shadow-sm transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5"
-          )}
-        />
-      </button>
-    </div>
+      </span>
+      <input
+        id={id}
+        type="checkbox"
+        role="switch"
+        aria-labelledby={id + "-label"}
+        aria-describedby={description ? id + "-description" : undefined}
+        checked={checked}
+        onChange={(event) => onChange(event.currentTarget.checked)}
+        className="settings-switch"
+      />
+    </label>
   );
 }
 
@@ -211,8 +214,8 @@ function SelectRow({
   onChange: (v: string) => void;
 }) {
   return (
-    <div className="space-y-1.5">
-      <label className="text-xs text-muted-foreground">{label}</label>
+    <label className="settings-select-row">
+      <span>{label}</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -224,7 +227,7 @@ function SelectRow({
           </option>
         ))}
       </select>
-    </div>
+    </label>
   );
 }
 
@@ -232,78 +235,42 @@ function SelectRow({
 // Section contents
 // ---------------------------------------------------------------------------
 
+function AccentPicker({ color, onChange }: { color: string; onChange: (color: string) => void }) {
+  return (
+    <div className="settings-accent-picker" role="group" aria-label="Accent color">
+      {ACCENT_PRESETS.map((preset) => (
+        <button key={preset} type="button" aria-label={"Accent color " + preset}
+          aria-pressed={color === preset} onClick={() => onChange(preset)}
+          style={{ backgroundColor: preset }}>
+          {color === preset && <Check size={14} aria-hidden="true" />}
+        </button>
+      ))}
+      <label data-selected={!ACCENT_PRESETS.includes(color)} style={{ backgroundColor: color }}>
+        <Plus size={14} aria-hidden="true" />
+        <input type="color" aria-label="Custom accent color" value={color}
+          onChange={(event) => onChange(event.currentTarget.value)} />
+      </label>
+    </div>
+  );
+}
+
 function GeneralSection({
   settings,
   update,
   reset,
-  theme,
-  toggleTheme,
 }: {
   settings: SettingsType;
   update: (p: Partial<SettingsType>) => void;
   reset: () => void;
-  theme: string;
-  toggleTheme: () => void;
 }) {
-  const handleThemeModeChange = (mode: SettingsType["themeMode"]) => {
-    update({ themeMode: mode });
-    const lightModes: SettingsType["themeMode"][] = ["light", "solarized-light", "catppuccin-latte", "gruvbox-light", "everforest-light", "uwu"];
-    const darkModes: SettingsType["themeMode"][] = ["dark", "nord-dark", "catppuccin-mocha", "gruvbox-dark", "tokyo-night"];
-    if (lightModes.includes(mode) && theme === "dark") {
-      toggleTheme();
-    }
-    if (darkModes.includes(mode) && theme === "light") {
-      toggleTheme();
-    }
-    if (mode === "system") {
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      if (prefersDark && theme === "light") toggleTheme();
-      if (!prefersDark && theme === "dark") toggleTheme();
-    }
-  };
-
   return (
-    <div className="space-y-5">
+    <div className="settings-general">
       <div>
-        <h3 className="text-sm font-semibold mb-1">Accent Color</h3>
+        <h3 className="text-sm font-semibold mb-1">Accent color</h3>
         <p className="text-xs text-muted-foreground mb-3">
-          Customize the accent color used across the UI
+          Choose the color used for selections and primary actions.
         </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {ACCENT_PRESETS.map((c) => (
-            <button
-              key={c}
-              aria-label={"Accent color " + c}
-              aria-pressed={settings.accentColor === c}
-              onClick={() => update({ accentColor: c })}
-              className={cn(
-                "h-7 w-7 rounded-full border-2 transition-transform hover:scale-110",
-                settings.accentColor === c
-                  ? "border-foreground scale-110"
-                  : "border-transparent"
-              )}
-              style={{ background: c }}
-            />
-          ))}
-          <label
-            className={cn(
-              "relative h-7 w-7 rounded-full border-2 cursor-pointer transition-transform hover:scale-110 overflow-hidden",
-              !ACCENT_PRESETS.includes(settings.accentColor)
-                ? "border-foreground scale-110"
-                : "border-muted-foreground/30"
-            )}
-            style={{ background: settings.accentColor }}
-            title="Custom color"
-          >
-            <input
-              type="color"
-              aria-label="Custom accent color"
-              value={settings.accentColor}
-              onChange={(e) => update({ accentColor: e.target.value })}
-              className="absolute inset-0 cursor-pointer opacity-0"
-            />
-          </label>
-        </div>
+        <AccentPicker color={settings.accentColor} onChange={(accentColor) => update({ accentColor })} />
       </div>
 
       <Separator />
@@ -315,7 +282,7 @@ function GeneralSection({
         </div>
         <div className="editor-modes" role="group" aria-label="Theme">
           {(["light", "dark", "system"] as const).map((mode) => (
-            <button key={mode} aria-pressed={settings.themeMode === mode} onClick={() => handleThemeModeChange(mode)}>
+            <button key={mode} aria-pressed={settings.themeMode === mode} onClick={() => update({ themeMode: mode })}>
               {mode === "light" ? "Light" : mode === "dark" ? "Dark" : "System"}
             </button>
           ))}
@@ -325,13 +292,10 @@ function GeneralSection({
       <Separator />
 
       <div>
-        <h3 className="text-sm font-semibold mb-1">Quick Editor Controls</h3>
-        <p className="text-xs text-muted-foreground mb-3">
-          Common writing and readability settings
-        </p>
-        <div className="space-y-3">
+        <h3 className="text-sm font-semibold mb-2">Editor defaults</h3>
+        <div className="settings-range-group">
           <RangeRow
-            label="Font Size"
+            label="Font size"
             value={settings.fontSize}
             min={12}
             max={22}
@@ -340,7 +304,7 @@ function GeneralSection({
             onChange={(v) => update({ fontSize: v })}
           />
           <RangeRow
-            label="Line Height"
+            label="Line height"
             value={settings.lineHeight}
             min={1.2}
             max={2.2}
@@ -351,7 +315,7 @@ function GeneralSection({
         </div>
       </div>
 
-      <div className="space-y-4">
+      <div className="settings-toggle-group">
         <ToggleRow
           label="Word wrap"
           description="Wrap long lines to keep writing readable"
@@ -370,36 +334,30 @@ function GeneralSection({
           checked={settings.highlightCurrentLine}
           onChange={(v) => update({ highlightCurrentLine: v })}
         />
+      </div>
+
+      <Separator />
+
+      <div className="settings-toggle-group">
         <ToggleRow
           label="Compact mode"
           description="Reduce spacing across the interface"
           checked={settings.compactMode}
           onChange={(v) => update({ compactMode: v })}
         />
+        <ToggleRow
+          label="Prompt for templates on new file"
+          description="Show a template picker whenever you create a new note"
+          checked={settings.promptForTemplateOnNewFile}
+          onChange={(v) => update({ promptForTemplateOnNewFile: v })}
+        />
+        <ToggleRow
+          label="Show file extensions"
+          description="Show full filenames in the file tree"
+          checked={settings.showFileExtensions && !settings.hideMdExtensions}
+          onChange={(v) => update({ showFileExtensions: v, hideMdExtensions: !v })}
+        />
       </div>
-
-      <Separator />
-
-      <ToggleRow
-        label="Hide .md extensions"
-        description="Hide markdown file extensions in the sidebar"
-        checked={settings.hideMdExtensions}
-        onChange={(v) => update({ hideMdExtensions: v })}
-      />
-
-      <ToggleRow
-        label="Prompt for templates on new file"
-        description="Show a template picker whenever you create a new note"
-        checked={settings.promptForTemplateOnNewFile}
-        onChange={(v) => update({ promptForTemplateOnNewFile: v })}
-      />
-
-      <ToggleRow
-        label="Show file extensions"
-        description="Show full filenames in the file tree"
-        checked={settings.showFileExtensions}
-        onChange={(v) => update({ showFileExtensions: v })}
-      />
 
       <Separator />
 
@@ -410,7 +368,7 @@ function GeneralSection({
           onClick={reset}
           className="text-xs text-muted-foreground hover:text-foreground"
         >
-          Reset all settings to defaults
+          Reset workspace preferences
         </Button>
       </div>
     </div>
@@ -419,52 +377,40 @@ function GeneralSection({
 
 function UserSection({ initialTab }: { initialTab?: "profile" | "sessions" | "security" }) {
   const [widgetTab, setWidgetTab] = useState<"profile" | "sessions" | "security">(initialTab ?? "profile");
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [credentials, setCredentials] = useState<{ token: string; sessionId: string | null } | null>(null);
   const [fetchFailed, setFetchFailed] = useState(false);
-  const [widgetTimedOut, setWidgetTimedOut] = useState(false);
-  const fetchedRef = useRef(false);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
-    if (fetchedRef.current) return;
-    fetchedRef.current = true;
-
-    // Timeout: if auth token isn't fetched within 8 seconds, show failure
+    let active = true;
     const timeout = setTimeout(() => {
+      active = false;
       setFetchFailed(true);
     }, 8000);
 
-    (async () => {
-      try {
-        const data = await getClientAuthToken();
-        clearTimeout(timeout);
-        if (data.accessToken) {
-          setAuthToken(data.accessToken);
-          // Use sessionId if available, fall back to a placeholder to unblock widgets
-          setSessionId(data.sessionId ?? "current");
-        } else {
-          setFetchFailed(true);
-        }
-      } catch (err) {
-        clearTimeout(timeout);
-        console.error("[WorkOS] Failed to fetch auth token", err);
+    getClientAuthToken().then((data) => {
+      if (!active) return;
+      if (data.accessToken) {
+        setCredentials({ token: data.accessToken, sessionId: data.sessionId ?? null });
+      } else {
         setFetchFailed(true);
       }
-    })();
+    }).catch(() => {
+      if (active) setFetchFailed(true);
+    }).finally(() => clearTimeout(timeout));
 
-    return () => clearTimeout(timeout);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
   }, [retryKey]);
 
-  // Timeout for widget loading: if widgets don't render within 10s, show fallback
-  useEffect(() => {
-    if (!authToken || !sessionId) return;
-    const timeout = setTimeout(() => {
-      setWidgetTimedOut(true);
-    }, 10000);
-    return () => clearTimeout(timeout);
-  }, [authToken, sessionId]);
-
+  const retry = () => {
+    setFetchFailed(false);
+    setCredentials(null);
+    setRetryKey((key) => key + 1);
+  };
+  const widgetOrigin = new URL(apiBase() || window.location.origin);
   const tabs: { id: "profile" | "sessions" | "security"; label: string; icon: typeof User }[] = [
     { id: "profile", label: "Profile", icon: User },
     { id: "sessions", label: "Sessions", icon: Monitor },
@@ -474,7 +420,6 @@ function UserSection({ initialTab }: { initialTab?: "profile" | "sessions" | "se
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="text-sm font-semibold mb-1">Account</h3>
         <p className="text-xs text-muted-foreground mb-3">
           Manage your profile, sessions, and security settings
         </p>
@@ -485,6 +430,7 @@ function UserSection({ initialTab }: { initialTab?: "profile" | "sessions" | "se
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
+            aria-pressed={widgetTab === id}
             onClick={() => setWidgetTab(id)}
             className={cn(
               "flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 -mb-px transition-colors",
@@ -499,73 +445,26 @@ function UserSection({ initialTab }: { initialTab?: "profile" | "sessions" | "se
         ))}
       </div>
 
-      {/* Widget */}
-      <div className="[&_*]:!bg-transparent [&_*]:!font-inherit [&_iframe]:max-h-[400px]">
-        {authToken && sessionId && !widgetTimedOut ? (
-          <WorkOsWidgets
-            apiHostname={apiBase() ? new URL(apiBase()).hostname : window.location.hostname}
-            port={apiBase() ? null : window.location.port ? Number(window.location.port) : null}
-            https={apiBase() ? apiBase().startsWith("https://") : window.location.protocol === "https:"}
-          >
-            <div style={{ display: widgetTab === "profile" ? "contents" : "none" }}>
-              <UserProfile authToken={authToken} />
-            </div>
-            <div style={{ display: widgetTab === "sessions" ? "contents" : "none" }}>
-              <UserSessions authToken={authToken} currentSessionId={sessionId} />
-            </div>
-            <div style={{ display: widgetTab === "security" ? "contents" : "none" }}>
-              <UserSecurity authToken={authToken} />
-            </div>
-          </WorkOsWidgets>
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-            {fetchFailed || widgetTimedOut
-              ? (
-                <>
-                  <p>Unable to load account widgets</p>
-                  <p className="text-xs">
-                    {isTauri()
-                      ? "Check your internet connection. You can also manage your account in the browser."
-                      : "Check your connection and try refreshing."}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setFetchFailed(false);
-                        setWidgetTimedOut(false);
-                        setAuthToken(null);
-                        setSessionId(null);
-                        fetchedRef.current = false;
-                        setRetryKey((k) => k + 1);
-                      }}
-                    >
-                      <RotateCcw className="h-3 w-3 mr-1" />
-                      Retry
-                    </Button>
-                    {isTauri() && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          const base = apiBase();
-                          if (base) {
-                            openExternal(`${base}/settings/account`);
-                          }
-                        }}
-                      >
-                        Open in browser
-                      </Button>
-                    )}
-                  </div>
-                </>
-              )
-              : "Loading authentication…"
-            }
-          </div>
-        )}
-      </div>
+      {credentials ? (
+        <WorkOsWidgets
+          apiHostname={widgetOrigin.hostname}
+          port={widgetOrigin.port ? Number(widgetOrigin.port) : null}
+          https={widgetOrigin.protocol === "https:"}
+        >
+          {widgetTab === "profile" && <UserProfile authToken={credentials.token} />}
+          {widgetTab === "security" && <UserSecurity authToken={credentials.token} />}
+          {widgetTab === "sessions" && (credentials.sessionId ? (
+            <UserSessions authToken={credentials.token} currentSessionId={credentials.sessionId} />
+          ) : (
+            <p className="text-sm text-muted-foreground" role="status">Sign in again to manage your sessions.</p>
+          ))}
+        </WorkOsWidgets>
+      ) : (
+        <div className="settings-account-entry" role="status">
+          <p className="text-muted-foreground">{fetchFailed ? "Account settings couldn’t load. Check your connection and try again." : "Loading account settings…"}</p>
+          {fetchFailed && <Button variant="outline" size="sm" onClick={retry}>Retry</Button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -577,24 +476,18 @@ function TypographySection({
   settings: SettingsType;
   update: (p: Partial<SettingsType>) => void;
 }) {
-  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  const [systemFonts, setSystemFonts] = useState<string[]>(readCachedSystemFonts);
   const [fontSearchQuery, setFontSearchQuery] = useState("");
+  const [fontLoadState, setFontLoadState] = useState<"idle" | "loading" | "done">("idle");
   const isCustom = !FONT_OPTIONS.some((o) => o.value === settings.fontFamily);
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const fontPreset = isCustom || customPickerOpen ? "__custom__" : settings.fontFamily;
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (settings.customFontFamily) {
-      window.localStorage.setItem(CUSTOM_FONT_CACHE_KEY, settings.customFontFamily);
-    }
-  }, [settings.customFontFamily]);
-
-  // Load system fonts when "Custom…" is selected
-  useEffect(() => {
-    if (fontPreset !== "__custom__") return;
-    loadSystemFonts().then(setSystemFonts);
-  }, [fontPreset]);
+  const browseFonts = async () => {
+    setFontLoadState("loading");
+    setSystemFonts(await loadSystemFonts());
+    setFontLoadState("done");
+  };
 
   const filteredFonts = useMemo(() => {
     if (!fontSearchQuery) return systemFonts;
@@ -605,21 +498,19 @@ function TypographySection({
   return (
     <div className="space-y-5">
       <div>
-        <h3 className="text-sm font-semibold mb-1">Typography</h3>
         <p className="text-xs text-muted-foreground mb-3">
-          Customize fonts, sizes, and spacing for the editor
+          Choose fonts and spacing for your Markdown editors. Named fonts use the installed copy when available.
         </p>
       </div>
 
       <SelectRow
-        label="Code Editor Font"
+        label="Code editor font"
         value={fontPreset}
         options={FONT_OPTIONS}
         onChange={(v) => {
           if (v === "__custom__") {
             setCustomPickerOpen(true);
             setFontSearchQuery("");
-            loadSystemFonts().then(setSystemFonts);
           } else {
             setCustomPickerOpen(false);
             update({ fontFamily: v, customFontFamily: null });
@@ -629,13 +520,19 @@ function TypographySection({
 
       {fontPreset === "__custom__" && (
         <div className="space-y-2">
-          <label className="text-xs text-muted-foreground">Custom Font</label>
+          <label className="text-xs text-muted-foreground" htmlFor="settings-custom-font">Custom font</label>
+          <div>
+            <Button variant="outline" size="sm" disabled={fontLoadState === "loading"} onClick={browseFonts}>
+              {fontLoadState === "loading" ? "Loading fonts…" : "Browse installed fonts"}
+            </Button>
+          </div>
 
           {/* System font picker */}
           {systemFonts.length > 0 ? (
             <div className="space-y-1.5">
               <input
                 type="text"
+                aria-label="Search installed fonts"
                 value={fontSearchQuery}
                 onChange={(e) => setFontSearchQuery(e.target.value)}
                 placeholder="Search fonts…"
@@ -651,10 +548,7 @@ function TypographySection({
                     return (
                       <button
                         key={font}
-                        onClick={() => {
-                          window.localStorage.setItem(CUSTOM_FONT_CACHE_KEY, val);
-                          update({ fontFamily: val, customFontFamily: val });
-                        }}
+                        onClick={() => update({ fontFamily: val, customFontFamily: val })}
                         className={cn(
                           "w-full text-left px-3 py-1.5 text-xs transition-colors hover:bg-muted",
                           active && "bg-accent text-accent-foreground"
@@ -671,28 +565,20 @@ function TypographySection({
                 {systemFonts.length} system fonts available
               </p>
             </div>
-          ) : (
-            <p className="text-[11px] text-muted-foreground">
-              System font access not available in this browser. Enter a font name manually below.
-            </p>
+          ) : fontLoadState === "done" && (
+            <p role="status" className="text-muted-foreground">Installed fonts are unavailable. Enter a font name below.</p>
           )}
 
           {/* Manual entry fallback */}
           <input
+            id="settings-custom-font"
             type="text"
             value={settings.customFontFamily ?? (isCustom ? settings.fontFamily : "")}
-            onChange={(e) =>
-              {
-                const next = e.target.value;
-                if (next) {
-                  window.localStorage.setItem(CUSTOM_FONT_CACHE_KEY, next);
-                }
-                update({
-                  customFontFamily: next || null,
-                  fontFamily: next || DEFAULT_SETTINGS.fontFamily,
-                });
-              }
-            }
+            onChange={(event) => {
+              const font = event.currentTarget.value;
+              setCustomPickerOpen(true);
+              update({ customFontFamily: font || null, fontFamily: font.trim() || DEFAULT_SETTINGS.fontFamily });
+            }}
             placeholder='e.g. "Fira Code", ui-monospace, monospace'
             className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
           />
@@ -794,19 +680,19 @@ function MarkdownSection({
       <div className="space-y-4">
         <ToggleRow
           label="Auto-close brackets"
-          description="Automatically insert closing brackets and quotes"
+          description="Insert matching parentheses, square brackets, and braces"
           checked={settings.autoCloseBrackets}
           onChange={(v) => update({ autoCloseBrackets: v })}
         />
         <ToggleRow
           label="Auto-close markdown formatting"
-          description="Close **, *, ~~ etc. automatically"
+          description="Pair emphasis and strikethrough markers as you type"
           checked={settings.autoCloseMarkdownFormatting}
           onChange={(v) => update({ autoCloseMarkdownFormatting: v })}
         />
         <ToggleRow
           label="Auto-format lists"
-          description="Automatically format and re-number lists"
+          description="Increment numbers when continuing an ordered list"
           checked={settings.autoFormatLists}
           onChange={(v) => update({ autoFormatLists: v })}
         />
@@ -829,8 +715,8 @@ function MarkdownSection({
           onChange={(v) => update({ autoPunctuation: v })}
         />
         <ToggleRow
-          label="Double-tap correction suggestions"
-          description="Show keyboard correction suggestions when double-tapping words"
+          label="Keyboard correction suggestions"
+          description="Allow correction suggestions on keyboards that support them"
           checked={settings.suggestCorrectionsOnDoubleTap}
           onChange={(v) => update({ suggestCorrectionsOnDoubleTap: v })}
         />
@@ -867,7 +753,6 @@ function EditingSection({
   return (
     <div className="space-y-5">
       <div>
-        <h3 className="text-sm font-semibold mb-1">Editing</h3>
         <p className="text-xs text-muted-foreground mb-3">
           Configure editor behavior and visual feedback
         </p>
@@ -944,96 +829,47 @@ function GuideSection() {
 // ---------------------------------------------------------------------------
 
 function PrivacySecuritySection() {
-  const [autoLockTimeout, setAutoLockTimeout] = useState(0); // 0 = disabled
+  const { isAuthenticated } = useAuthState();
+  const [exportError, setExportError] = useState("");
 
-  const handleDeleteAccount = useCallback(async () => {
-    if (!window.confirm("Are you sure you want to delete your account? This action cannot be undone.")) return;
-    if (!window.confirm("This will permanently delete all your data. Type 'DELETE' below to confirm.")) return;
-    const input = window.prompt("Type DELETE to confirm account deletion:");
-    if (input !== "DELETE") return;
+  const exportDeviceData = async () => {
+    setExportError("");
     try {
-      signOut(() => window.location.reload());
+      await flushLocalSave();
+      const { get } = await import("idb-keyval");
+      const state = await get("markup-state");
+      if (!state) return;
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "markup-device-data.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
-      console.error("Failed to delete account");
+      setExportError("Device data couldn’t be exported. Try again.");
     }
-  }, []);
+  };
 
   return (
     <div className="space-y-5">
-      <div>
-        <h3 className="text-sm font-semibold mb-1">Privacy & Security</h3>
-        <p className="text-xs text-muted-foreground mb-3">
-          Manage your security preferences and account
-        </p>
+      <div className="space-y-2">
+        <h3>Device data</h3>
+        <p className="popup-note">Download the Markup data stored in this browser or desktop app as JSON.</p>
+        <Button variant="outline" size="sm" onClick={exportDeviceData}><Download /> Export device data</Button>
+        {exportError && <p role="alert" className="popup-error">{exportError}</p>}
       </div>
-
-      {/* Auto-lock timeout */}
-      <div className="space-y-1.5">
-        <label className="text-xs text-muted-foreground">Auto-lock Timeout</label>
-        <p className="text-[11px] text-muted-foreground mb-2">
-          Automatically lock the app after a period of inactivity
-        </p>
-        <select
-          value={autoLockTimeout}
-          onChange={(e) => setAutoLockTimeout(Number(e.target.value))}
-          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
-        >
-          <option value={0}>Disabled</option>
-          <option value={5}>5 minutes</option>
-          <option value={15}>15 minutes</option>
-          <option value={30}>30 minutes</option>
-          <option value={60}>1 hour</option>
-        </select>
-      </div>
-
-      <Separator />
-
-      {/* Data export */}
-      <div>
-        <h4 className="text-xs font-medium mb-1">Data Export</h4>
-        <p className="text-[11px] text-muted-foreground mb-2">
-          Download a copy of all your personal data
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={async () => {
-            const { get } = await import("idb-keyval");
-            const state = await get("markup-state");
-            if (!state) return;
-            const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = "markup-personal-data.json";
-            a.click();
-            URL.revokeObjectURL(url);
-          }}
-          className="gap-1.5 text-xs"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export Personal Data
-        </Button>
-      </div>
-
-      <Separator />
-
-      {/* Delete account */}
-      <div>
-        <h4 className="text-xs font-medium text-destructive mb-1">Danger Zone</h4>
-        <p className="text-[11px] text-muted-foreground mb-2">
-          Permanently delete your account and all associated data
-        </p>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={handleDeleteAccount}
-          className="gap-1.5 text-xs"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Delete Account
-        </Button>
-      </div>
+      {isAuthenticated && (
+        <>
+          <Separator />
+          <div className="space-y-2">
+            <h3>Account security</h3>
+            <Button variant="outline" size="sm" onClick={() => document.dispatchEvent(new CustomEvent("open-settings", {
+              detail: { open: true, userTab: "security" },
+            }))}><Shield /> Manage account security</Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -1044,23 +880,16 @@ function PrivacySecuritySection() {
 
 function DataSection({
   reset,
+  importing,
+  importError,
+  openImportPicker,
 }: {
   reset: () => void;
+  importing: boolean;
+  importError: string;
+  openImportPicker: () => void;
 }) {
   const tabs = useEditorStore((s) => s.tabs);
-  const [importing, setImporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const arrayBufferToBase64 = useCallback((data: ArrayBuffer) => {
-    const bytes = new Uint8Array(data);
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      const chunk = bytes.subarray(i, i + chunkSize);
-      binary += String.fromCharCode(...chunk);
-    }
-    return btoa(binary);
-  }, []);
 
   const handleExportNotes = useCallback(async () => {
     if (tabs.length === 0) return;
@@ -1109,100 +938,6 @@ function DataSection({
     a.click();
     URL.revokeObjectURL(url);
   }, []);
-
-  /** Import .md, .canvas, .mindmap, .kanban, .pdf files — multiple at once */
-  const handleImportFiles = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files;
-      if (!files || files.length === 0) return;
-      setImporting(true);
-
-      const EXT_TYPE: Record<string, import("@/lib/store").NoteType> = {
-        ".md": "note",
-        ".markdown": "note",
-        ".txt": "note",
-        ".canvas": "whiteboard",
-        ".mindmap": "mindmap",
-        ".kanban": "kanban",
-        ".pdf": "pdf",
-      };
-
-      const readPromises = Array.from(files).map(
-        (file) =>
-          new Promise<void>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              const dotIdx = file.name.lastIndexOf(".");
-              const ext = dotIdx !== -1 ? file.name.slice(dotIdx).toLowerCase() : ".md";
-              const noteType: import("@/lib/store").NoteType = EXT_TYPE[ext] ?? "note";
-
-              let content: string;
-              if (noteType === "pdf") {
-                const buffer = reader.result as ArrayBuffer;
-                const base64 = arrayBufferToBase64(buffer);
-                content = JSON.stringify({
-                  version: 1,
-                  fileName: file.name,
-                  source: "local",
-                  dataBase64: base64,
-                  storageId: null,
-                  annotations: [],
-                });
-              } else {
-                content = reader.result as string;
-              }
-
-              // Normalise title: ensure correct extension on disk
-              const EXT_NORM: Record<import("@/lib/store").NoteType, string> = {
-                note: ".md",
-                whiteboard: ".canvas",
-                mindmap: ".mindmap",
-                kanban: ".kanban",
-                pdf: ".pdf",
-              };
-              const baseName = file.name.replace(/\.(md|markdown|txt|canvas|mindmap|kanban|pdf)$/i, "");
-              const title = baseName + EXT_NORM[noteType];
-
-              const newTab: import("@/lib/store").Tab = {
-                id: crypto.randomUUID(),
-                title,
-                content,
-                workspaceId: useEditorStore.getState().activeProfileId,
-                folderId: null,
-                tags: [],
-                pinned: false,
-                noteType,
-                origin: noteType === "pdf" ? "local" : "online",
-              };
-
-              const state = useEditorStore.getState();
-              useEditorStore.setState({
-                tabs: [...state.tabs, newTab],
-                openTabIds: [...state.openTabIds, newTab.id],
-                activeTabId: newTab.id,
-              });
-              resolve();
-            };
-            if (file.name.toLowerCase().endsWith(".pdf")) {
-              reader.readAsArrayBuffer(file);
-            } else {
-              reader.readAsText(file);
-            }
-          })
-      );
-
-      Promise.all(readPromises).then(() => {
-        setImporting(false);
-        if (fileInputRef.current) fileInputRef.current.value = "";
-      });
-    },
-    [arrayBufferToBase64]
-  );
-
-  const handleResetSettings = useCallback(() => {
-    if (!window.confirm("Reset all settings to defaults? This cannot be undone.")) return;
-    reset();
-  }, [reset]);
 
   const handleBackupWorkspace = useCallback(async () => {
     await flushLocalSave();
@@ -1256,14 +991,11 @@ function DataSection({
     const onExportWorkspace = () => {
       void handleExportWorkspace();
     };
-    const onImportFiles = () => {
-      fileInputRef.current?.click();
-    };
     const onBackupWorkspace = () => {
       void handleBackupWorkspace();
     };
     const onResetSettings = () => {
-      handleResetSettings();
+      reset();
     };
     const onChooseSyncFolder = () => {
       void handleChooseSyncFolder();
@@ -1271,7 +1003,6 @@ function DataSection({
 
     document.addEventListener("settings-export-notes", onExportNotes);
     document.addEventListener("settings-export-workspace", onExportWorkspace);
-    document.addEventListener("settings-import-files", onImportFiles);
     document.addEventListener("settings-backup-workspace", onBackupWorkspace);
     document.addEventListener("settings-reset-settings", onResetSettings);
     document.addEventListener("settings-choose-sync-folder", onChooseSyncFolder);
@@ -1279,7 +1010,6 @@ function DataSection({
     return () => {
       document.removeEventListener("settings-export-notes", onExportNotes);
       document.removeEventListener("settings-export-workspace", onExportWorkspace);
-      document.removeEventListener("settings-import-files", onImportFiles);
       document.removeEventListener("settings-backup-workspace", onBackupWorkspace);
       document.removeEventListener("settings-reset-settings", onResetSettings);
       document.removeEventListener("settings-choose-sync-folder", onChooseSyncFolder);
@@ -1289,13 +1019,12 @@ function DataSection({
     handleChooseSyncFolder,
     handleExportNotes,
     handleExportWorkspace,
-    handleResetSettings,
+    reset,
   ]);
 
   return (
     <div className="space-y-5">
       <div>
-        <h3 className="text-sm font-semibold mb-1">Data Management</h3>
         <p className="text-xs text-muted-foreground mb-3">
           Export, import, and manage your workspace data
         </p>
@@ -1360,18 +1089,10 @@ function DataSection({
           <p className="text-[11px] text-muted-foreground">Import .md, .canvas, .mindmap, .kanban, .pdf files</p>
         </div>
         <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,.markdown,.txt,.canvas,.mindmap,.kanban,.pdf,application/pdf"
-            multiple
-            onChange={handleImportFiles}
-            className="hidden"
-          />
           <Button
             variant="outline"
             size="sm"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={openImportPicker}
             disabled={importing}
             className="gap-1.5 text-xs"
           >
@@ -1380,6 +1101,7 @@ function DataSection({
           </Button>
         </div>
       </div>
+      {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
 
       <Separator />
 
@@ -1400,10 +1122,10 @@ function DataSection({
       {/* Reset settings */}
       <div className="flex items-center justify-between">
         <div>
-          <span className="text-xs text-foreground">Reset Settings</span>
-          <p className="text-[11px] text-muted-foreground">Reset all settings to defaults</p>
+          <span className="text-xs text-foreground">Reset workspace preferences</span>
+          <p className="text-[11px] text-muted-foreground">Restore default editor and appearance preferences for this workspace.</p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleResetSettings} className="gap-1.5 text-xs text-destructive hover:text-destructive">
+        <Button variant="outline" size="sm" onClick={reset} className="gap-1.5 text-xs text-destructive hover:text-destructive">
           <RotateCcw className="h-3.5 w-3.5" />
           Reset
         </Button>
@@ -1557,31 +1279,11 @@ const CUSTOM_COLOR_FIELDS: { key: keyof import("@/lib/store").CustomThemeColors;
 function AppearanceSection({
   settings,
   update,
-  theme,
-  toggleTheme,
 }: {
   settings: SettingsType;
   update: (p: Partial<SettingsType>) => void;
-  theme: string;
-  toggleTheme: () => void;
 }) {
   const [showCustomColors, setShowCustomColors] = useState(false);
-
-  const handleThemeModeChange = (mode: SettingsType["themeMode"]) => {
-    update({ themeMode: mode });
-    const lightModes: SettingsType["themeMode"][] = ["light", "solarized-light", "catppuccin-latte", "gruvbox-light", "everforest-light", "uwu"];
-    const darkModes: SettingsType["themeMode"][] = ["dark", "nord-dark", "catppuccin-mocha", "gruvbox-dark", "tokyo-night"];
-    if (lightModes.includes(mode)) {
-      if (theme === "dark") toggleTheme();
-    } else if (darkModes.includes(mode)) {
-      if (theme === "light") toggleTheme();
-    } else {
-      // system
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      if (prefersDark && theme === "light") toggleTheme();
-      if (!prefersDark && theme === "dark") toggleTheme();
-    }
-  };
 
   const customColors = settings.customThemeColors ?? {};
   const hasCustomColors = Object.values(customColors).some(Boolean);
@@ -1601,11 +1303,12 @@ function AppearanceSection({
         {BUILTIN_THEMES.map((t) => (
           <button
             key={t.id}
-            onClick={() => handleThemeModeChange(t.id)}
+            onClick={() => update({ themeMode: t.id })}
+            aria-pressed={settings.themeMode === t.id}
             className={cn(
-              "relative rounded-lg border-2 p-2 text-left transition-all hover:scale-[1.02]",
+              "relative rounded-md border p-2.5 text-left transition-colors",
               settings.themeMode === t.id
-                ? "border-primary shadow-sm"
+                ? "border-primary bg-accent/30"
                 : "border-input hover:border-muted-foreground/40"
             )}
           >
@@ -1621,8 +1324,8 @@ function AppearanceSection({
                 <div className="h-1.5 rounded-full w-2/3" style={{ background: t.preview.text, opacity: 0.4 }} />
               </div>
             </div>
-            <p className="text-xs font-medium leading-none">{t.label}</p>
-            <p className="text-[10px] text-muted-foreground mt-0.5">{t.description}</p>
+            <p className="text-sm font-medium">{t.label}</p>
+            <p className="text-xs text-muted-foreground">{t.description}</p>
             {settings.themeMode === t.id && (
               <div className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-primary" />
             )}
@@ -1630,44 +1333,9 @@ function AppearanceSection({
         ))}
       </div>
 
-      {/* Accent colour */}
       <div>
-        <label className="text-xs text-muted-foreground">Accent Color</label>
-        <div className="flex flex-wrap items-center gap-2 mt-1.5">
-          {ACCENT_PRESETS.map((c) => (
-            <button
-              key={c}
-              aria-label={"Accent color " + c}
-              aria-pressed={settings.accentColor === c}
-              onClick={() => update({ accentColor: c })}
-              className={cn(
-                "h-7 w-7 rounded-full border-2 transition-transform hover:scale-110",
-                settings.accentColor === c
-                  ? "border-foreground scale-110"
-                  : "border-transparent"
-              )}
-              style={{ background: c }}
-            />
-          ))}
-          <label
-            className={cn(
-              "relative h-7 w-7 rounded-full border-2 cursor-pointer transition-transform hover:scale-110 overflow-hidden",
-              !ACCENT_PRESETS.includes(settings.accentColor)
-                ? "border-foreground scale-110"
-                : "border-muted-foreground/30"
-            )}
-            style={{ background: settings.accentColor }}
-            title="Custom color"
-          >
-            <input
-              type="color"
-              aria-label="Custom accent color"
-              value={settings.accentColor}
-              onChange={(e) => update({ accentColor: e.target.value })}
-              className="absolute inset-0 cursor-pointer opacity-0"
-            />
-          </label>
-        </div>
+        <h3 className="mb-2">Accent color</h3>
+        <AccentPicker color={settings.accentColor} onChange={(accentColor) => update({ accentColor })} />
       </div>
 
       <Separator />
@@ -1756,6 +1424,7 @@ function AppearanceSection({
           {(["left", "right"] as const).map((pos) => (
             <button
               key={pos}
+              aria-pressed={settings.sidebarPosition === pos}
               onClick={() => update({ sidebarPosition: pos })}
               className={cn(
                 "flex-1 rounded-md border px-3 py-2 text-xs font-medium capitalize transition-colors",
@@ -1796,8 +1465,8 @@ function AppearanceSection({
         <ToggleRow
           label="Show file extensions"
           description="Display .md extensions in the file tree"
-          checked={settings.showFileExtensions}
-          onChange={(v) => update({ showFileExtensions: v })}
+          checked={settings.showFileExtensions && !settings.hideMdExtensions}
+          onChange={(v) => update({ showFileExtensions: v, hideMdExtensions: !v })}
         />
       </div>
 
@@ -1895,7 +1564,6 @@ function UpdatesSection() {
   return (
     <div className="space-y-5">
       <div>
-        <h3 className="text-sm font-semibold mb-1">Updates</h3>
         <p className="text-xs text-muted-foreground mb-3">
           {isTauriEnv
             ? "Manage application updates"
@@ -2078,119 +1746,70 @@ function UpdatesSection() {
 // ---------------------------------------------------------------------------
 
 function ServerSection() {
-  const serverMode = useEditorStore((s) => s.serverMode);
-  const setServerMode = useEditorStore((s) => s.setServerMode);
-  const localServerUrl = useEditorStore((s) => s.localServerUrl);
-  const setLocalServerUrl = useEditorStore((s) => s.setLocalServerUrl);
-  const [urlInput, setUrlInput] = useState(localServerUrl);
+  const savedMode = useEditorStore((s) => s.serverMode);
+  const savedUrl = useEditorStore((s) => s.localServerUrl);
+  const [mode, setMode] = useState(savedMode);
+  const [urlInput, setUrlInput] = useState(savedUrl);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
 
-  // Keep input in sync if store changes externally
-  useEffect(() => {
-    setUrlInput(localServerUrl);
-  }, [localServerUrl]);
+  if (getDbProvider() === "postgres") {
+    return <p className="text-muted-foreground">This Markup instance uses PostgreSQL. The server administrator manages its connection.</p>;
+  }
+
+  const changed = mode !== savedMode || (mode === "local" && urlInput !== savedUrl);
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h3 className="text-sm font-semibold mb-1">Server</h3>
-        <p className="text-xs text-muted-foreground mb-3">
-          Choose whether to use the hosted cloud or connect to your own self-hosted instance.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        {/* Online card */}
-        <button
-          onClick={() => setServerMode("online")}
-          className={cn(
-            "relative flex flex-col items-start rounded-xl border-2 p-4 text-left transition-all hover:scale-[1.02] overflow-hidden min-h-[140px]",
-            serverMode === "online"
-              ? "border-primary shadow-md"
-              : "border-input hover:border-muted-foreground/40"
-          )}
-        >
-          <Cloud
-            className="absolute -bottom-4 -right-4 h-28 w-28 text-muted-foreground/10 pointer-events-none"
-            strokeWidth={1}
-          />
-          <div className="space-y-1.5 z-10">
-            <div className="flex items-center gap-2">
-              <Cloud className="h-4 w-4 text-primary" />
-              <span className="text-sm font-semibold">Online</span>
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Use the hosted Markup cloud. Sign in to sync notes across all your devices.
-            </p>
-          </div>
-          {serverMode === "online" && (
-            <div className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-primary" />
-          )}
-        </button>
-
-        {/* Local card */}
-        <button
-          onClick={() => setServerMode("local")}
-          className={cn(
-            "relative flex flex-col items-start rounded-xl border-2 p-4 text-left transition-all hover:scale-[1.02] overflow-hidden min-h-[140px]",
-            serverMode === "local"
-              ? "border-primary shadow-md"
-              : "border-input hover:border-muted-foreground/40"
-          )}
-        >
-          <Server
-            className="absolute -bottom-4 -right-4 h-28 w-28 text-muted-foreground/10 pointer-events-none"
-            strokeWidth={1}
-          />
-          <div className="space-y-1.5 z-10">
-            <div className="flex items-center gap-2">
-              <Server className="h-4 w-4 text-primary" />
-              <span className="text-sm font-semibold">Local</span>
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Connect to your own self-hosted Markup server on your network.
-            </p>
-          </div>
-          {serverMode === "local" && (
-            <div className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-primary" />
-          )}
-        </button>
-      </div>
-
-      {serverMode === "local" && (
-        <div className="space-y-1.5 animate-in fade-in-0 slide-in-from-top-2 duration-200">
-          <label className="text-xs text-muted-foreground">Server URL</label>
-          <input
-            type="url"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            onBlur={() => setLocalServerUrl(urlInput)}
-            placeholder="https://192.168.1.100:3000"
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring font-mono"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            Enter the URL of your locally hosted Markup instance. Changes take effect on next page load.
-          </p>
+    <form className="space-y-5" noValidate onSubmit={(event) => {
+      event.preventDefault();
+      const url = mode === "local" ? normalizeConvexServerUrl(urlInput) : savedUrl;
+      if (url === null) {
+        setError("Enter a Convex deployment URL beginning with http:// or https://.");
+        return;
+      }
+      useEditorStore.setState({ serverMode: mode, localServerUrl: url });
+      setUrlInput(url);
+      setError("");
+      setSaved(true);
+    }}>
+      <p className="text-muted-foreground">Choose the Convex deployment Markup uses for sync.</p>
+      <fieldset className="settings-server-options">
+        <legend className="sr-only">Sync server</legend>
+        <label>
+          <input type="radio" name="settings-server-mode" checked={mode === "online"} onChange={() => {
+            setMode("online");
+            setError("");
+            setSaved(false);
+          }} />
+          <span><Cloud size={16} aria-hidden="true" /> Hosted cloud</span>
+          <small>Use Markup’s hosted deployment.</small>
+        </label>
+        <label>
+          <input type="radio" name="settings-server-mode" checked={mode === "local"} onChange={() => {
+            setMode("local");
+            setSaved(false);
+          }} />
+          <span><Server size={16} aria-hidden="true" /> Self-hosted</span>
+          <small>Use your own Convex deployment.</small>
+        </label>
+      </fieldset>
+      {mode === "local" && (
+        <div className="settings-select-row">
+          <label htmlFor="settings-server-url">Convex deployment URL</label>
+          <input id="settings-server-url" type="url" value={urlInput} onChange={(event) => {
+            setUrlInput(event.currentTarget.value);
+            setError("");
+            setSaved(false);
+          }} aria-invalid={Boolean(error)} aria-describedby={error ? "settings-server-error" : undefined}
+            placeholder="https://convex.example.com" className="rounded-md border border-input bg-background px-3 py-2" />
+          {error && <p className="text-destructive" id="settings-server-error" role="alert">{error}</p>}
         </div>
       )}
-
-      <Separator />
-
-      <div className="rounded-md border border-border bg-card/50 p-3 space-y-1.5">
-        <p className="text-xs font-medium">Current connection</p>
-        <div className="flex items-center gap-2">
-          {serverMode === "online" ? (
-            <Cloud className="h-3.5 w-3.5 text-primary shrink-0" />
-          ) : (
-            <Server className="h-3.5 w-3.5 text-primary shrink-0" />
-          )}
-          <span className="text-xs text-muted-foreground font-mono truncate">
-            {serverMode === "online"
-              ? (process.env.NEXT_PUBLIC_CONVEX_URL ?? "Cloud (default)")
-              : (localServerUrl || "No URL set")}
-          </span>
-        </div>
-      </div>
-    </div>
+      <Button type="submit" disabled={!changed && !(mode === "local" && !normalizeConvexServerUrl(urlInput))}>
+        Apply server settings
+      </Button>
+      {saved && <p role="status" className="text-muted-foreground">Server settings saved.</p>}
+    </form>
   );
 }
 
@@ -2257,34 +1876,120 @@ function AboutSection() {
 
 export function SettingsPanel() {
   const [open, setOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionId>("general");
+  const importInput = useRef<HTMLInputElement>(null);
+  const importDestination = useRef<{ workspaceId: string; folderId?: string; projectId: string | null }>({ workspaceId: "", projectId: null });
+  const importActive = useRef(false);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const importFiles = useCallback(async (files: File[], destination: typeof importDestination.current) => {
+    if (!files.length || importActive.current) return;
+    importActive.current = true;
+    setImportError("");
+    setImporting(true);
+    const { workspaceId, folderId, projectId } = destination;
+    try {
+      const results = await Promise.allSettled(files.map((file) => readWorkspaceFile(file, workspaceId)));
+      const documents: Tab[] = [];
+      const failed: string[] = [];
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled") documents.push(result.value);
+        else failed.push(files[index].name);
+      });
+      if (documents.length) {
+        if (!useEditorStore.getState().profiles.some((profile) => profile.id === workspaceId)) {
+          setImportError("The destination workspace is unavailable. Switch workspaces and try again.");
+          return;
+        }
+        useEditorStore.setState((state) => {
+          const target = state.folders.some((folder) => folder.id === folderId) ? folderId! : null;
+          const imported = documents.map((item) => ({ ...item, folderId: target }));
+          return { tabs: [...state.tabs, ...imported], projectData: migrateProjectData(state.projectData, imported) };
+        });
+        if (projectId) for (const item of documents) useEditorStore.getState().assignDocument(item.id, projectId);
+        if (useEditorStore.getState().activeProfileId === workspaceId) {
+          for (const document of documents) useEditorStore.getState().openTab(document.id);
+        }
+      }
+      if (failed.length) setImportError(`Could not import: ${failed.join(", ")}.`);
+    } catch {
+      setImportError("Could not finish importing files. Check the workspace and try again.");
+    } finally {
+      importActive.current = false;
+      setImporting(false);
+    }
+  }, []);
+
+  const openImportPicker = useCallback(() => {
+    const state = useEditorStore.getState();
+    importDestination.current = { workspaceId: state.activeProfileId, ...getCaptureContext(state) };
+    if (importActive.current || !importInput.current) return;
+    setImportError("");
+    importInput.current.accept = WORKSPACE_IMPORT_ACCEPT;
+    importInput.current.click();
+  }, []);
+  useEffect(() => {
+    const request = (event: Event) => {
+      if (importActive.current) return;
+      const detail = (event as CustomEvent<WorkspaceImportRequest>).detail;
+      const state = useEditorStore.getState();
+      const destination = { workspaceId: state.activeProfileId, ...getCaptureContext(state, detail?.folderId) };
+      if (detail?.files?.length) { void importFiles(detail.files, destination); return; }
+      if (!importInput.current) return;
+      importDestination.current = destination;
+      setImportError("");
+      importInput.current.accept = detail?.pdfOnly ? ".pdf,application/pdf" : WORKSPACE_IMPORT_ACCEPT;
+      importInput.current.click();
+    };
+    document.addEventListener(WORKSPACE_IMPORT_EVENT, request);
+    return () => document.removeEventListener(WORKSPACE_IMPORT_EVENT, request);
+  }, [importFiles]);
+  const sectionNav = useRef<HTMLElement>(null);
+  const mobileSectionNav = useRef<HTMLSelectElement>(null);
+  const settingsOpener = useRef<HTMLElement | null>(null);
   const [userTabOverride, setUserTabOverride] = useState<"profile" | "sessions" | "security" | null>(null);
   const settings = useEditorStore((s) => s.settings);
   const updateSettings = useEditorStore((s) => s.updateSettings);
-  const theme = useEditorStore((s) => s.theme);
-  const toggleTheme = useEditorStore((s) => s.toggleTheme);
+  const { isAuthenticated } = useAuthState();
+
+  useEffect(() => {
+    if (!open) return;
+    const nav = sectionNav.current;
+    const revealSection = () => {
+      nav?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    revealSection();
+    const observer = new ResizeObserver(revealSection);
+    if (nav) observer.observe(nav);
+    return () => observer.disconnect();
+  }, [activeSection, open]);
 
 
   // Listen for custom event
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail as unknown;
-      if (detail && typeof detail === "object") {
-        const d = detail as { open?: boolean; section?: SectionId; userTab?: "profile" | "sessions" | "security" };
-        if (typeof d.open === "boolean") setOpen(d.open);
-        else setOpen(true);
+      const d = detail && typeof detail === "object"
+        ? detail as { open?: boolean; section?: SectionId; userTab?: "profile" | "sessions" | "security"; trigger?: HTMLElement }
+        : null;
+      const nextOpen = d ? d.open ?? true : !open;
+      if (nextOpen && !open) {
+        settingsOpener.current = d?.trigger ??
+          (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      }
+      setOpen(nextOpen);
+      if (d) {
         if (d.section) setActiveSection(d.section);
         if (d.userTab) {
           setActiveSection("user");
           setUserTabOverride(d.userTab);
         }
-        return;
       }
-      setOpen((prev) => !prev);
     };
     document.addEventListener("open-settings", handler);
     return () => document.removeEventListener("open-settings", handler);
-  }, []);
+  }, [open]);
 
   // Listen for navigation event (e.g., sidebar "About" button)
   useEffect(() => {
@@ -2296,9 +2001,7 @@ export function SettingsPanel() {
     return () => document.removeEventListener("settings-navigate", handler);
   }, []);
 
-  const reset = () => updateSettings({ ...DEFAULT_SETTINGS });
-
-  if (!open) return null;
+  const requestReset = useCallback(() => setResetOpen(true), []);
 
   const settingsContent = (
     <>
@@ -2306,23 +2009,24 @@ export function SettingsPanel() {
         <GeneralSection
           settings={settings}
           update={updateSettings}
-          reset={reset}
-          theme={theme}
-          toggleTheme={toggleTheme}
+          reset={requestReset}
         />
       )}
       {activeSection === "user" && (
-        <UserSection
+        isAuthenticated ? <UserSection
           key={userTabOverride ?? "user"}
           initialTab={userTabOverride ?? undefined}
-        />
+        /> : (
+          <div className="settings-account-entry">
+            <p className="text-muted-foreground">Sign in to sync your workspace, share documents, and manage your account.</p>
+            <Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button>
+          </div>
+        )
       )}
       {activeSection === "appearance" && (
         <AppearanceSection
           settings={settings}
           update={updateSettings}
-          theme={theme}
-          toggleTheme={toggleTheme}
         />
       )}
       {activeSection === "typography" && (
@@ -2337,7 +2041,7 @@ export function SettingsPanel() {
       {activeSection === "guide" && <GuideSection />}
       {activeSection === "privacy" && <PrivacySecuritySection />}
       {activeSection === "data" && (
-        <DataSection reset={reset} />
+        <DataSection reset={requestReset} importing={importing} importError={importError} openImportPicker={openImportPicker} />
       )}
       {activeSection === "about" && <AboutSection />}
       {activeSection === "updates" && <UpdatesSection />}
@@ -2346,12 +2050,52 @@ export function SettingsPanel() {
   );
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="workbench-settings-dialog" showCloseButton>
+    <>
+      <input ref={importInput} type="file" aria-label="Import workspace files" accept={WORKSPACE_IMPORT_ACCEPT} multiple onChange={(event) => {
+        const files = Array.from(event.currentTarget.files ?? []);
+        event.currentTarget.value = "";
+        void importFiles(files, importDestination.current);
+      }} hidden />
+      {!open && importError && (
+        <div role="alert" className="fixed bottom-16 right-4 z-40 flex max-w-sm items-start gap-3 rounded-md border border-border bg-popover p-3 text-sm shadow-lg">
+          <p className="min-w-0 break-words">{importError}</p>
+          <button type="button" aria-label="Dismiss import error" onClick={() => setImportError("")}><X size={16} /></button>
+        </div>
+      )}
+      <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) setResetOpen(false); }}>
+      <DialogContent className="workbench-settings-dialog" showCloseButton
+        onOpenAutoFocus={(event) => {
+          const current = sectionNav.current?.querySelector<HTMLButtonElement>('[aria-current="page"]');
+          const target = current?.offsetWidth ? current : mobileSectionNav.current;
+          if (!target) return;
+          event.preventDefault();
+          target.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          const opener = settingsOpener.current;
+          const target = opener?.isConnected ? opener : document.querySelector<HTMLButtonElement>(".workbench-settings");
+          settingsOpener.current = null;
+          if (target) {
+            event.preventDefault();
+            target.focus();
+          }
+        }}>
         <div className="settings-dialog-heading"><DialogTitle>Settings</DialogTitle></div>
         <DialogDescription className="sr-only">Workspace, editor, account, and storage preferences.</DialogDescription>
         <div className="settings-dialog-body">
-          <nav aria-label="Settings sections">
+          <label className="settings-mobile-nav">
+            <span className="sr-only">Settings section</span>
+            <select ref={mobileSectionNav} value={activeSection} onChange={(event) => setActiveSection(event.currentTarget.value as SectionId)}>
+              {SETTINGS_GROUPS.map((group) => (
+                <optgroup key={group} label={group}>
+                  {SECTIONS.filter((section) => section.group === group).map(({ id, label }) => (
+                    <option key={id} value={id}>{label}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <nav ref={sectionNav} aria-label="Settings sections">
             {SETTINGS_GROUPS.map((group) => (
               <div className="settings-category" key={group}>
                 <h3>{group}</h3>
@@ -2368,8 +2112,20 @@ export function SettingsPanel() {
             {settingsContent}
           </div>
         </div>
-        <div className="settings-dialog-footer">Saved automatically</div>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+      <Dialog open={open && resetOpen} onOpenChange={setResetOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Reset workspace preferences?</DialogTitle>
+            <DialogDescription>Restore default editor and appearance settings for this workspace.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setResetOpen(false)}>Cancel</Button>
+            <Button onClick={() => { updateSettings({ ...DEFAULT_SETTINGS }); setResetOpen(false); }}>Reset preferences</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

@@ -7,33 +7,24 @@ import { signIn } from "@/lib/tauri";
 import { useEditorStore } from "@/lib/store";
 import { isTauri } from "@/lib/tauri";
 import { writeClipboardText } from "@/lib/clipboard";
+import { normalizeSlug } from "@/lib/site-slug";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Copy, ExternalLink, Globe, Check } from "lucide-react";
+import { Copy, ExternalLink, Check } from "lucide-react";
 
 interface PublishDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tabId?: string | null;
-}
-
-function normalizeSlug(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, "-")
-    .replace(/[^a-z0-9-]/g, "")
-    .replace(/-+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "");
 }
 
 function getSiteOrigin(): string {
@@ -124,87 +115,49 @@ export function PublishDialog({ open, onOpenChange, tabId }: PublishDialogProps)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[min(900px,calc(100%-2rem))] sm:max-w-none max-h-[90vh] overflow-y-auto">
+      <DialogContent className={isAuthenticated ? "workflow-dialog" : "sm:max-w-md"}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Globe className="h-4 w-4" /> Publish as Site
-          </DialogTitle>
+          <DialogTitle>Publish to the web</DialogTitle>
           <DialogDescription>
-            Creates a read-only public page at <span className="font-mono">/sites/&lt;your-url&gt;</span>.
+            {isAuthenticated ? "Anyone with the URL can view the published page." : "Sign in to publish this note as a public page."}
           </DialogDescription>
         </DialogHeader>
-
-        {!isAuthenticated ? (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">Sign in to publish a site.</p>
-            <Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label className="text-xs font-medium text-muted-foreground">Site URL</Label>
-              <Input
-                value={slugInput}
-                onChange={(e) => setSlugInput(e.target.value)}
-                placeholder="e.g. my-notes"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                Preview: <span className="font-mono">{getSiteOrigin()}/sites/{normalizedSlug || "…"}</span>
-              </p>
+        {isAuthenticated && (
+          <div className="workflow-dialog-body popup-form">
+            <div className="popup-field">
+              <Label htmlFor="site-slug">Site URL</Label>
+              <div className="popup-file-name">
+                <span>/sites/</span>
+                <Input id="site-slug" value={slugInput} onChange={(event) => setSlugInput(event.currentTarget.value)}
+                  placeholder="my-notes" />
+              </div>
+              <p className="popup-note">{getSiteOrigin()}/sites/{normalizedSlug || "…"}</p>
             </div>
-
-            {error && (
-              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-                {error}
+            {siteUrl && (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={handleCopyLink}>
+                  {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy link"}
+                </Button>
+                <Button variant="outline" size="sm" asChild>
+                  <a href={siteUrl} target="_blank" rel="noopener noreferrer"><ExternalLink /> Open site</a>
+                </Button>
               </div>
             )}
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <Button
-                onClick={handlePublish}
-                disabled={!tab || publishing || normalizedSlug.length < 3 || unpublishing}
-                className="gap-2 sm:self-start"
-              >
-                <Globe className="h-4 w-4" />
-                {existingSite ? "Update Site" : "Publish Site"}
-              </Button>
-
-              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                {existingSite?.slug && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleUnpublish}
-                    disabled={publishing || unpublishing}
-                  >
-                    {unpublishing ? "Unpublishing…" : "Unpublish"}
-                  </Button>
-                )}
-                {siteUrl && (
-                  <>
-                    <Button variant="outline" size="sm" onClick={handleCopyLink} className="gap-1.5">
-                      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      Copy link
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => window.open(siteUrl, "_blank", "noopener,noreferrer")}
-                      className="gap-1.5"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Open
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <p className="text-[11px] text-muted-foreground">
-              Your site is not editable on the public page. Edit the note in Markup, then publish again to update.
-            </p>
+            {error && <p role="alert" className="popup-error">{error}</p>}
           </div>
         )}
+        <DialogFooter>
+          {!isAuthenticated ? <Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button> : (
+            <>
+              {existingSite?.slug && <Button variant="ghost" onClick={handleUnpublish} disabled={publishing || unpublishing}>
+                {unpublishing ? "Unpublishing…" : "Unpublish"}
+              </Button>}
+              <Button onClick={handlePublish} disabled={!tab || publishing || unpublishing || normalizedSlug.length < 3}>
+                {publishing ? "Publishing…" : existingSite ? "Update site" : "Publish"}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

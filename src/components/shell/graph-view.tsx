@@ -138,7 +138,7 @@ function PanelSection({
     <div className="border-b border-border/50 last:border-b-0">
       <button
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1.5 px-2.5 py-2 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+        className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
       >
         {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         <Icon className="h-3 w-3" />
@@ -167,9 +167,10 @@ function SliderRow({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="text-[10px] text-muted-foreground w-20 shrink-0">{label}</span>
+      <span className="w-20 shrink-0 text-xs text-muted-foreground">{label}</span>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -177,7 +178,7 @@ function SliderRow({
         onChange={(e) => onChange(Number(e.target.value))}
         className="flex-1 h-1 accent-primary cursor-pointer"
       />
-      <span className="text-[10px] text-muted-foreground w-8 text-right tabular-nums">
+      <span className="w-8 text-right text-xs tabular-nums text-muted-foreground">
         {Number.isInteger(value) ? value : value.toFixed(1)}
       </span>
     </div>
@@ -196,9 +197,12 @@ function ToggleRow({
 }) {
   return (
     <div className="flex items-center justify-between">
-      <span className="text-[10px] text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
       <button
         onClick={() => onChange(!checked)}
+        role="switch"
+        aria-label={label}
+        aria-checked={checked}
         className={cn(
           "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
           checked ? "bg-primary" : "bg-muted"
@@ -222,7 +226,9 @@ export function GraphView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const allTabs = useEditorStore((s) => s.tabs);
   const workspaceId = useEditorStore((s) => s.activeProfileId);
-  const projectId = useEditorStore((s) => s.navigation.projectId);
+  const projectId = useEditorStore((s) => s.activeTabId
+    ? s.projectData.documents[s.activeTabId]?.projectId ?? null
+    : s.navigation.projectId);
   const documentMeta = useEditorStore((s) => s.projectData.documents);
   const tabs = useMemo(() => allTabs.filter((tab) => (tab.workspaceId ?? "default") === workspaceId && (!projectId || documentMeta[tab.id]?.projectId === projectId)), [allTabs, workspaceId, projectId, documentMeta]);
   const updateContent = useEditorStore((s) => s.updateContent);
@@ -256,6 +262,7 @@ export function GraphView() {
 
   const nodesRef = useRef<GraphNode[]>([]);
   const linksRef = useRef<GraphLink[]>([]);
+  const simulationSize = useRef<{ width: number; height: number } | null>(null);
   const simRef = useRef<ReturnType<typeof forceSimulation<GraphNode>> | null>(null);
   const draggingRef = useRef<GraphNode | null>(null);
   const isPanningRef = useRef(false);
@@ -318,6 +325,7 @@ export function GraphView() {
 
     // Add manual links
     manualLinks.forEach((ml) => {
+      if (!nodeMap.has(ml.source) || !nodeMap.has(ml.target)) return;
       const exists = graphLinks.some(
         (l) =>
           (l.source === ml.source && l.target === ml.target) ||
@@ -355,8 +363,10 @@ export function GraphView() {
 
   // Initialize / update simulation
   useEffect(() => {
-    const width = containerRef.current?.clientWidth ?? 800;
-    const height = containerRef.current?.clientHeight ?? 600;
+    const { width, height } = (simulationSize.current ??= {
+      width: containerRef.current?.clientWidth ?? 800,
+      height: containerRef.current?.clientHeight ?? 600,
+    });
 
     const oldPositions = new Map<string, { x: number; y: number }>();
     nodesRef.current.forEach((n) => {
@@ -400,6 +410,22 @@ export function GraphView() {
 
     return () => { sim.stop(); };
   }, [nodes, links, forces]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let previous = container.getBoundingClientRect();
+    const observer = new ResizeObserver(() => {
+      const bounds = container.getBoundingClientRect();
+      // Preserve the graph point under the centre when a docked pane opens.
+      const dx = (bounds.width - previous.width) / 2;
+      const dy = (bounds.height - previous.height) / 2;
+      previous = bounds;
+      if (dx || dy) setPan((point) => ({ x: point.x + dx, y: point.y + dy }));
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
 
   const getNodeColor = useCallback(
     (node: GraphNode): string => {
@@ -1052,7 +1078,8 @@ export function GraphView() {
         <Button
           variant={linkMode ? "default" : "ghost"}
           size="sm"
-          className={cn("h-6 gap-1 px-2 text-[10px]", linkMode && "bg-primary text-primary-foreground")}
+          disabled={filteredNodeIds.size < 2 && !linkMode}
+          className={cn("h-7 gap-1.5 px-2 text-xs", linkMode && "bg-primary text-primary-foreground")}
           onClick={() => {
             setLinkMode(!linkMode);
             setLinkSourceId(null);
@@ -1067,6 +1094,7 @@ export function GraphView() {
             variant="ghost"
             size="icon"
             className="h-6 w-6"
+            aria-label="Cancel linking"
             onClick={() => { setLinkMode(false); setLinkSourceId(null); }}
           >
             <X className="h-3.5 w-3.5" />
@@ -1102,16 +1130,16 @@ export function GraphView() {
         )}
       </div>
       {/* Right panel: collapsible settings */}
-      <div className="absolute top-3 right-3 z-10 w-[220px] max-w-[calc(100vw-24px)]">
+      <div className="graph-settings" data-expanded={panelOpen}>
         <div className="rounded-md border border-border bg-card overflow-hidden">
           <button
             aria-expanded={panelOpen}
             onClick={() => setPanelOpen(!panelOpen)}
-            className="flex w-full items-center gap-1.5 px-2.5 py-2 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+            className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             {panelOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             <Settings2 className="h-3 w-3" />
-            <span>Graph Settings</span>
+            <span>Graph settings</span>
           </button>
 
           {panelOpen && (
@@ -1327,11 +1355,18 @@ export function GraphView() {
         </div>
       </div>
 
+      {filteredNodeIds.size === 0 && (
+        <div className="graph-empty">
+          <h1>{nodes.length ? "No documents match the graph filters" : "No documents to show"}</h1>
+          <p>{nodes.length ? "Adjust the filters in Graph settings." : "Create a note to start mapping links between documents."}</p>
+        </div>
+      )}
+
       {/* Stats */}
-      <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2 text-[10px] text-muted-foreground">
-        <span>{nodes.length} notes</span>
+      <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+        <span>{nodes.length} {nodes.length === 1 ? "document" : "documents"}</span>
         <span>·</span>
-        <span>{links.length} connections</span>
+        <span>{links.length} {links.length === 1 ? "connection" : "connections"}</span>
         {manualLinks.length > 0 && (
           <>
             <span>·</span>

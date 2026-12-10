@@ -1,5 +1,8 @@
 "use client";
 import { useFramePointer } from "@/lib/use-frame-pointer";
+import { boundsOverlap, canvasPointer } from "@/lib/canvas-selection";
+import { readCanvasContent, useCanvasContentSave } from "@/lib/use-canvas-content";
+import { useCanvasSelection } from "@/lib/use-canvas-selection";
 
 import {
   useRef,
@@ -29,14 +32,15 @@ import {
   ArrowDown,
   Square,
   Diamond,
+  X,
 } from "lucide-react";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useEditorStore } from "@/lib/store";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -467,11 +471,13 @@ function MindmapSettingsPanel({
   ];
 
   return (
-    <div className="absolute right-2 top-14 z-20 w-56 rounded-md border border-border bg-popover p-3 shadow-lg space-y-3 animate-in fade-in slide-in-from-top-2 duration-150 max-h-[80vh] overflow-y-auto">
+    <div role="region" aria-label="Mind map settings"
+      className="app-popover-surface canvas-settings-popup absolute right-2 top-14 w-56 space-y-3 p-3">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold">Mindmap Settings</span>
         <button
           onClick={onClose}
+          aria-label="Close mind map settings"
           className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted"
         >
           ✕
@@ -487,6 +493,8 @@ function MindmapSettingsPanel({
           {colorPresets.map((c) => (
             <button
               key={`header-${c}`}
+              aria-label={`Header node color ${c}`}
+              aria-pressed={settings.defaultHeaderColor === c}
               onClick={() => onChange({ defaultHeaderColor: c })}
               className={cn(
                 "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
@@ -509,6 +517,8 @@ function MindmapSettingsPanel({
           {colorPresets.map((c) => (
             <button
               key={`main-${c}`}
+              aria-label={`Main node color ${c}`}
+              aria-pressed={settings.defaultMainColor === c}
               onClick={() => onChange({ defaultMainColor: c })}
               className={cn(
                 "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
@@ -531,6 +541,8 @@ function MindmapSettingsPanel({
           {colorPresets.map((c) => (
             <button
               key={`sub-${c}`}
+              aria-label={`Sub node color ${c}`}
+              aria-pressed={settings.defaultSubColor === c}
               onClick={() => onChange({ defaultSubColor: c })}
               className={cn(
                 "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
@@ -551,6 +563,8 @@ function MindmapSettingsPanel({
           {textColorPresets.map((c) => (
             <button
               key={`text-${c}`}
+              aria-label={`Text color ${c}`}
+              aria-pressed={settings.defaultTextColor === c}
               onClick={() => onChange({ defaultTextColor: c })}
               className={cn(
                 "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
@@ -585,6 +599,8 @@ function MindmapSettingsPanel({
                     : opt.value,
               }}
               title={opt.label}
+              aria-label={`${opt.label} background`}
+              aria-pressed={settings.backgroundColor === opt.value}
             />
           ))}
         </div>
@@ -595,6 +611,9 @@ function MindmapSettingsPanel({
         <span className="text-[11px] text-muted-foreground">Show Grid</span>
         <button
           onClick={() => onChange({ showGrid: !settings.showGrid })}
+          role="switch"
+          aria-label="Show grid"
+          aria-checked={settings.showGrid}
           className={cn(
             "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
             settings.showGrid ? "bg-primary" : "bg-muted",
@@ -614,6 +633,9 @@ function MindmapSettingsPanel({
         <span className="text-[11px] text-muted-foreground">Snap to Grid</span>
         <button
           onClick={() => onChange({ snapToGrid: !settings.snapToGrid })}
+          role="switch"
+          aria-label="Snap to grid"
+          aria-checked={settings.snapToGrid}
           className={cn(
             "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
             settings.snapToGrid ? "bg-primary" : "bg-muted",
@@ -673,19 +695,20 @@ function NodeEditPopover({
 
   return (
     <div
-      className="absolute z-30 w-52 rounded-md border border-border bg-popover p-3 shadow-lg space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
-      style={{ left: screenPos.x, top: screenPos.y }}
+      role="group"
+      aria-label="Edit node"
+      className="app-popover-surface absolute z-30 w-52 max-w-[calc(100%-16px)] space-y-2.5 p-3"
+      style={{ left: screenPos.x, top: screenPos.y, maxHeight: "calc(100% - " + (screenPos.y + 8) + "px)" }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-muted-foreground capitalize">
-          {node.type} Node
-        </span>
+        <span className="text-sm font-medium">Edit node</span>
         <button
           onClick={onClose}
-          className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted"
+          aria-label="Close node editor"
+          className="grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
         >
-          ✕
+          <X size={14} />
         </button>
       </div>
       <input
@@ -699,6 +722,7 @@ function NodeEditPopover({
           if (e.key === "Enter" || e.key === "Escape") onClose();
         }}
         className="w-full rounded-md border border-border bg-background px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-primary"
+        aria-label="Node text"
         placeholder="Node text…"
       />
       <div className="space-y-1">
@@ -707,6 +731,8 @@ function NodeEditPopover({
           {colorPresets.map((c) => (
             <button
               key={c}
+              aria-label={"Node color " + c}
+              aria-pressed={node.color === c}
               onClick={() => onUpdate({ color: c })}
               className={cn(
                 "h-4 w-4 rounded-full border-2 transition-transform hover:scale-110",
@@ -734,6 +760,8 @@ function NodeEditPopover({
           ].map((c) => (
             <button
               key={c}
+              aria-label={"Text color " + c}
+              aria-pressed={node.textColor === c}
               onClick={() => onUpdate({ textColor: c })}
               className={cn(
                 "h-4 w-4 rounded-full border-2 transition-transform hover:scale-110",
@@ -752,123 +780,34 @@ function NodeEditPopover({
 
 // ── Context Menu ──────────────────────────────────────────────────────────
 
-function MindmapContextMenuItem({
-  onClick,
-  onClose,
-  children,
-  disabled,
-}: {
-  onClick: () => void;
-  onClose: () => void;
-  children: React.ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-        onClose();
-      }}
-      disabled={disabled}
-      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-foreground hover:bg-muted disabled:opacity-30 disabled:pointer-events-none transition-colors"
-    >
-      {children}
-    </button>
-  );
-}
-
-function MindmapContextMenu({
-  position,
-  onClose,
-  hasSelection,
-  onDuplicate,
-  onDelete,
-  onBringToFront,
-  onSendToBack,
-  onSelectAll,
-}: {
-  position: Point;
-  onClose: () => void;
-  hasSelection: boolean;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  onBringToFront: () => void;
-  onSendToBack: () => void;
-  onSelectAll: () => void;
-}) {
-  useEffect(() => {
-    const close = () => onClose();
-    window.addEventListener("pointerdown", close);
-    return () => window.removeEventListener("pointerdown", close);
-  }, [onClose]);
-
-  return (
-    <div
-      className="absolute z-50 w-48 rounded-lg border border-border bg-popover p-1 shadow-xl animate-in fade-in zoom-in-95 duration-100"
-      style={{ left: position.x, top: position.y }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <MindmapContextMenuItem
-        onClick={onDuplicate}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <Layers className="h-3.5 w-3.5" /> Duplicate
-      </MindmapContextMenuItem>
-      <div className="my-1 h-px bg-border" />
-      <MindmapContextMenuItem
-        onClick={onBringToFront}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <ArrowUp className="h-3.5 w-3.5" /> Bring to Front
-      </MindmapContextMenuItem>
-      <MindmapContextMenuItem
-        onClick={onSendToBack}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <ArrowDown className="h-3.5 w-3.5" /> Send to Back
-      </MindmapContextMenuItem>
-      <div className="my-1 h-px bg-border" />
-      <MindmapContextMenuItem onClick={onSelectAll} onClose={onClose}>
-        <MousePointer2 className="h-3.5 w-3.5" /> Select All
-      </MindmapContextMenuItem>
-      <MindmapContextMenuItem
-        onClick={onDelete}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <Trash2 className="h-3.5 w-3.5 text-destructive" />{" "}
-        <span className="text-destructive">Delete</span>
-      </MindmapContextMenuItem>
-    </div>
-  );
-}
-
-// ── Mindmap Component ─────────────────────────────────────────────────────
-
-export function MindmapView() {
+export function MindmapView({ tabId }: { tabId: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Tab-based persistence
-  const activeTabId = useEditorStore((s) => s.activeTabId);
-  const activeTab = useEditorStore((s) =>
-    s.tabs.find((t) => t.id === s.activeTabId),
-  );
-  const updateContent = useEditorStore((s) => s.updateContent);
+  const [initialContent] = useState(() => readCanvasContent<{
+    nodes: MindmapNode[];
+    connections: MindmapConnection[];
+    settings: Partial<MindmapSettings>;
+    linkedTabIds: string[];
+  }>(tabId));
 
   // Canvas transform
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
+  const { start: startSelection, move: moveSelection, finish: finishSelection, rectangle } = useCanvasSelection(pan, zoom);
+  const groupMoved = useRef(false);
 
   // Tool state
   const [activeTool, setActiveTool] = useState<MindmapTool>("select");
-  const [nodes, setNodes] = useState<MindmapNode[]>([]);
-  const [connections, setConnections] = useState<MindmapConnection[]>([]);
-  const [linkedTabIds, setLinkedTabIds] = useState<string[]>([]);
+  const [nodes, setNodes] = useState<MindmapNode[]>(
+    () => Array.isArray(initialContent.nodes) ? initialContent.nodes : [],
+  );
+  const [connections, setConnections] = useState<MindmapConnection[]>(
+    () => Array.isArray(initialContent.connections) ? initialContent.connections : [],
+  );
+  const [linkedTabIds, setLinkedTabIds] = useState<string[]>(
+    () => Array.isArray(initialContent.linkedTabIds) ? initialContent.linkedTabIds : [],
+  );
 
   // Undo
   const [undoStack, setUndoStack] = useState<
@@ -911,13 +850,16 @@ export function MindmapView() {
 
   // Settings
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<MindmapSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<MindmapSettings>(
+    () => initialContent.settings && typeof initialContent.settings === "object"
+      ? { ...DEFAULT_SETTINGS, ...initialContent.settings }
+      : DEFAULT_SETTINGS,
+  );
 
   // Dark mode
   const [isDark, setIsDark] = useState(true);
 
   // Context menu
-  const [contextMenu, setContextMenu] = useState<Point | null>(null);
   const hasSelection = nodes.some((n) => n.selected);
   useEffect(() => {
     const check = () =>
@@ -931,49 +873,11 @@ export function MindmapView() {
     return () => obs.disconnect();
   }, []);
 
-  // ── Tab-based persistence ──────────────────────────────────────────────
-  const hydratedRef = useRef(false);
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Hydrate from tab content
-  useEffect(() => {
-    if (hydratedRef.current) return;
-    if (!activeTab) return;
-    hydratedRef.current = true;
-    try {
-      const data = JSON.parse(activeTab.content);
-      if (data.nodes && Array.isArray(data.nodes)) setNodes(data.nodes);
-      if (data.connections && Array.isArray(data.connections))
-        setConnections(data.connections);
-      if (data.settings && typeof data.settings === "object") {
-        setSettings((prev) => ({ ...prev, ...data.settings }));
-      }
-      if (Array.isArray(data.linkedTabIds)) {
-        setLinkedTabIds(data.linkedTabIds);
-      }
-    } catch {
-      /* ignore parse errors */
-    }
-  }, [activeTab]);
-
-  // Debounced save to tab content
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    if (!activeTabId) return;
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    saveTimeoutRef.current = setTimeout(() => {
-      const data = JSON.stringify({
-        nodes,
-        connections,
-        settings,
-        linkedTabIds,
-      });
-      updateContent(activeTabId, data);
-    }, 800);
-    return () => {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    };
-  }, [nodes, connections, settings, linkedTabIds, activeTabId, updateContent]);
+  const serialize = useCallback(
+    () => JSON.stringify({ nodes, connections, settings, linkedTabIds }),
+    [nodes, connections, settings, linkedTabIds],
+  );
+  useCanvasContentSave(tabId, serialize);
 
   // ── Undo/Redo ───────────────────────────────────────────────────────
 
@@ -1245,17 +1149,14 @@ export function MindmapView() {
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => {
+      if (!e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
 
       // Close overlays
       setEditNode(null);
-      setContextMenu(null);
 
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const cp = screenToCanvas(sx, sy, pan, zoom);
+      const cp = canvasPointer(e, canvas, pan, zoom);
 
       if (activeTool === "pan" || e.button === 1) {
         isPanningRef.current = true;
@@ -1303,10 +1204,12 @@ export function MindmapView() {
       // Select tool
       canvas.setPointerCapture(e.pointerId);
       drawingRef.current = true;
+      groupMoved.current = false;
 
       // Check for resize handles on selected nodes first
+      const singleSelection = nodes.filter((node) => node.selected).length === 1;
       for (let i = nodes.length - 1; i >= 0; i--) {
-        if (nodes[i].selected) {
+        if (singleSelection && !e.shiftKey && nodes[i].selected) {
           const handle = hitTestResizeHandle(nodes[i], cp.x, cp.y);
           if (handle) {
             pushUndo();
@@ -1329,8 +1232,12 @@ export function MindmapView() {
       for (let i = nodes.length - 1; i >= 0; i--) {
         if (hitTestNode(nodes[i], cp.x, cp.y)) {
           const node = nodes[i];
+          if (e.shiftKey) {
+            setNodes((prev) => prev.map((entry) => entry.id === node.id ? { ...entry, selected: !entry.selected } : entry));
+            drawingRef.current = false;
+            return;
+          }
           if (!node.selected) {
-            pushUndo();
             setNodes((prev) =>
               prev.map((n) => ({ ...n, selected: n.id === node.id })),
             );
@@ -1357,13 +1264,10 @@ export function MindmapView() {
         }
       }
 
-      // Deselect all
-      setNodes((prev) => prev.map((n) => ({ ...n, selected: false })));
-      setConnections((prev) => prev.map((c) => ({ ...c, selected: false })));
+      startSelection(cp, e.shiftKey);
       dragNodeRef.current = null;
-      drawingRef.current = false;
     },
-    [activeTool, pan, zoom, nodes, connections, addNode, pushUndo],
+    [activeTool, pan, zoom, nodes, connections, addNode, pushUndo, startSelection],
   );
 
   const handlePointerMove = useCallback(
@@ -1386,8 +1290,9 @@ export function MindmapView() {
             const sy = e.clientY - rect.top;
             const cp = screenToCanvas(sx, sy, pan, zoom);
             let cursor = "";
+            const singleSelection = nodes.filter((node) => node.selected).length === 1;
             for (let i = nodes.length - 1; i >= 0; i--) {
-              if (nodes[i].selected) {
+              if (singleSelection && nodes[i].selected) {
                 const handle = hitTestResizeHandle(nodes[i], cp.x, cp.y);
                 if (handle) {
                   const cursors: Record<string, string> = {
@@ -1413,10 +1318,8 @@ export function MindmapView() {
 
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const cp = screenToCanvas(sx, sy, pan, zoom);
+      const cp = canvasPointer(e, canvas, pan, zoom);
+      if (moveSelection(cp)) return;
 
       // Connection preview
       if (activeTool === "connect" && connectFromRef.current) {
@@ -1477,20 +1380,29 @@ export function MindmapView() {
       // Drag node
       const dragging = dragNodeRef.current;
       if (dragging) {
+        if (!groupMoved.current) {
+          if (Math.hypot(cp.x - dragOffsetRef.current.x - dragging.x, cp.y - dragOffsetRef.current.y - dragging.y) * zoom <= 3) return;
+          groupMoved.current = true;
+          pushUndo();
+        }
         const nx = snap(cp.x - dragOffsetRef.current.x);
         const ny = snap(cp.y - dragOffsetRef.current.y);
-        setNodes((prev) =>
-          prev.map((n) => (n.id === dragging.id ? { ...n, x: nx, y: ny } : n)),
-        );
+        setNodes((prev) => {
+          const anchor = prev.find((node) => node.id === dragging.id);
+          if (!anchor || (nx === anchor.x && ny === anchor.y)) return prev;
+          const dx = nx - anchor.x;
+          const dy = ny - anchor.y;
+          return prev.map((node) => node.selected ? { ...node, x: node.x + dx, y: node.y + dy } : node);
+        });
       }
     },
-    [activeTool, pan, zoom, nodes, snap],
+    [activeTool, moveSelection, pan, zoom, nodes, pushUndo, snap],
   );
 
   const framePointer = useFramePointer(handlePointerMove);
 
   const handlePointerUp = useCallback(
-    (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    (e: ReactPointerEvent<HTMLCanvasElement>, cancelled = false) => {
       if (isPanningRef.current) {
         isPanningRef.current = false;
         return;
@@ -1502,15 +1414,23 @@ export function MindmapView() {
         return;
       }
 
+      const selection = finishSelection(cancelled ? null : canvasPointer(e, e.currentTarget, pan, zoom));
+      if (selection) {
+        const { bounds, additive } = selection;
+        setNodes((previous) => previous.map((node) => {
+          const selected = Boolean((additive && node.selected) ||
+            (bounds && boundsOverlap(bounds, { x: node.x, y: node.y, w: node.width, h: node.height })));
+          return selected === Boolean(node.selected) ? node : { ...node, selected };
+        }));
+        if (!additive) setConnections((previous) => previous.map((entry) => entry.selected ? { ...entry, selected: false } : entry));
+      }
+
       // Complete connection
       const fromId = connectFromRef.current;
       if (activeTool === "connect" && fromId) {
         const canvas = canvasRef.current;
-        if (canvas) {
-          const rect = canvas.getBoundingClientRect();
-          const sx = e.clientX - rect.left;
-          const sy = e.clientY - rect.top;
-          const cp = screenToCanvas(sx, sy, pan, zoom);
+        if (canvas && !cancelled) {
+          const cp = canvasPointer(e, canvas, pan, zoom);
 
           // Use latest nodes via functional update to avoid stale closure
           setNodes((currentNodes) => {
@@ -1551,21 +1471,9 @@ export function MindmapView() {
       drawingRef.current = false;
       dragNodeRef.current = null;
     },
-    [activeTool, pan, zoom, isDark],
+    [activeTool, finishSelection, pan, zoom, isDark],
   );
 
-  const handleContextMenu = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      e.preventDefault();
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setContextMenu({
-        x: Math.min(e.clientX - rect.left, rect.width - 200),
-        y: Math.min(e.clientY - rect.top, rect.height - 250),
-      });
-    },
-    [],
-  );
 
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1582,8 +1490,8 @@ export function MindmapView() {
           setEditNode({
             node: nodes[i],
             screenPos: {
-              x: Math.min(e.clientX - rect.left, rect.width - 220),
-              y: Math.min(e.clientY - rect.top + 10, rect.height - 280),
+              x: Math.max(8, Math.min(sx, rect.width - 216)),
+              y: Math.max(8, Math.min(sy + 10, rect.height - 260)),
             },
           });
           return;
@@ -1732,12 +1640,8 @@ export function MindmapView() {
         drawNode(ctx, node);
       }
 
-      // Draw resize handles on selected nodes
-      for (const node of nodes) {
-        if (node.selected) {
-          drawResizeHandles(ctx, node);
-        }
-      }
+      const selectedNodes = nodes.filter((node) => node.selected);
+      if (selectedNodes.length === 1) drawResizeHandles(ctx, selectedNodes[0]);
 
       ctx.restore();
     };
@@ -1793,24 +1697,40 @@ export function MindmapView() {
       ref={containerRef}
       className="markup-canvas relative flex-1 overflow-hidden bg-background"
     >
-      <canvas
-        ref={canvasRef}
-        aria-label="Mind map canvas"
-        className={cn("absolute inset-0", cursorClass)}
-        onPointerDown={handlePointerDown}
-        onPointerMove={framePointer.push}
-        onPointerUp={(event) => {
-          framePointer.flush();
-          handlePointerUp(event);
-        }}
-        onPointerCancel={(event) => {
-          framePointer.flush();
-          handlePointerUp(event);
-        }}
-        onDoubleClick={handleDoubleClick}
-        onContextMenu={handleContextMenu}
-        style={{ touchAction: "none" }}
-      />
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <canvas
+            ref={canvasRef}
+            tabIndex={0}
+            aria-label="Mind map canvas"
+            className={cn("absolute inset-0", cursorClass)}
+            onPointerDown={handlePointerDown}
+            onPointerMove={(event) => { if (event.isPrimary) framePointer.push(event); }}
+            onPointerUp={(event) => {
+              if (!event.isPrimary) return;
+              framePointer.flush();
+              handlePointerUp(event);
+            }}
+            onPointerCancel={(event) => {
+              if (!event.isPrimary) return;
+              framePointer.flush();
+              handlePointerUp(event, true);
+            }}
+            onDoubleClick={handleDoubleClick}
+            style={{ touchAction: "none" }}
+          />
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label="Mind map actions">
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleDuplicate}><Layers /> Duplicate</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleBringToFront}><ArrowUp /> Bring to front</ContextMenuItem>
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleSendToBack}><ArrowDown /> Send to back</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={handleSelectAll}><MousePointer2 /> Select all</ContextMenuItem>
+          <ContextMenuItem disabled={!hasSelection} variant="destructive" onSelect={handleDeleteSelected}><Trash2 /> Delete</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      {rectangle && <div className="canvas-selection-rectangle" style={rectangle} aria-hidden />}
 
       {/* Edit node overlay */}
       {editNode && (
@@ -1828,20 +1748,6 @@ export function MindmapView() {
             );
           }}
           onClose={() => setEditNode(null)}
-        />
-      )}
-
-      {/* Context menu */}
-      {contextMenu && (
-        <MindmapContextMenu
-          position={contextMenu}
-          onClose={() => setContextMenu(null)}
-          hasSelection={hasSelection}
-          onDuplicate={handleDuplicate}
-          onDelete={handleDeleteSelected}
-          onBringToFront={handleBringToFront}
-          onSendToBack={handleSendToBack}
-          onSelectAll={handleSelectAll}
         />
       )}
 
@@ -2022,10 +1928,7 @@ export function MindmapView() {
       {/* Hint text when empty */}
       {nodes.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="text-center text-muted-foreground/50 space-y-1">
-            <p className="text-sm">Double-click to add a node</p>
-            <p className="text-xs">or select a node tool from the toolbar</p>
-          </div>
+          <p className="px-4 text-center text-sm text-muted-foreground">Choose a node tool, or double-click the canvas to start.</p>
         </div>
       )}
 

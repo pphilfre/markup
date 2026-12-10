@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useEditorStore } from "@/lib/store";
+import { DEFAULT_SETTINGS, useEditorStore } from "@/lib/store";
 import { isTauri } from "@/lib/tauri";
 import type { CustomThemeColors, ThemeMode } from "@/lib/store";
 
@@ -254,7 +254,8 @@ export const THEME_BASE: Record<string, "dark" | "light"> = {
 
 export function applyThemeModeToDocument(
   themeMode: ThemeMode,
-  customThemeColors?: CustomThemeColors
+  customThemeColors?: CustomThemeColors,
+  accentColor?: string,
 ) {
   const root = document.documentElement;
   const base = themeMode === "system"
@@ -269,6 +270,21 @@ export function applyThemeModeToDocument(
     const allVarKeys = new Set(Object.values(THEME_VARS).flatMap(Object.keys));
     allVarKeys.forEach((k) => root.style.removeProperty(k));
     Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+  }
+
+  if (accentColor && /^#[0-9a-f]{6}$/i.test(accentColor)) {
+    root.style.setProperty("--accent-color", accentColor);
+    if (accentColor.toLowerCase() !== DEFAULT_SETTINGS.accentColor) {
+      const [red, green, blue] = [1, 3, 5].map((index) => {
+        const value = parseInt(accentColor.slice(index, index + 2), 16) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      root.style.setProperty("--primary", accentColor);
+      root.style.setProperty("--primary-foreground", luminance > 0.179 ? "#000" : "#fff");
+      root.style.setProperty("--accent", `color-mix(in srgb, ${accentColor} 16%, var(--background))`);
+      root.style.setProperty("--accent-foreground", "var(--foreground)");
+    }
   }
 
   const colorKeyMap: Record<string, string> = {
@@ -298,26 +314,21 @@ export function ThemeSync() {
   const theme = useEditorStore((s) => s.theme);
   const themeMode = useEditorStore((s) => s.settings.themeMode);
   const customThemeColors = useEditorStore((s) => s.settings.customThemeColors);
-  const toggleTheme = useEditorStore((s) => s.toggleTheme);
   const accentColor = useEditorStore((s) => s.settings.accentColor);
   const hydrated = useEditorStore((s) => s._hydrated);
 
-  // Listen for system theme changes when in "system" mode
   useEffect(() => {
-    if (!hydrated || themeMode !== "system") return;
+    if (!hydrated) return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = (e: MediaQueryListEvent) => {
-      const systemWantsDark = e.matches;
-      const currentTheme = useEditorStore.getState().theme;
-      if (systemWantsDark && currentTheme === "light") toggleTheme();
-      if (!systemWantsDark && currentTheme === "dark") toggleTheme();
+    const updateBase = () => {
+      const base = themeMode === "system" ? (mq.matches ? "dark" : "light") : THEME_BASE[themeMode] ?? "dark";
+      if (useEditorStore.getState().theme !== base) useEditorStore.setState({ theme: base });
     };
-    const systemWantsDark = mq.matches;
-    if (systemWantsDark && theme === "light") toggleTheme();
-    if (!systemWantsDark && theme === "dark") toggleTheme();
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, [hydrated, themeMode, toggleTheme, theme]);
+    updateBase();
+    if (themeMode !== "system") return;
+    mq.addEventListener("change", updateBase);
+    return () => mq.removeEventListener("change", updateBase);
+  }, [hydrated, themeMode, theme]);
 
   // Apply theme class + CSS vars
   useEffect(() => {
@@ -338,14 +349,8 @@ export function ThemeSync() {
       })();
     }
 
-    applyThemeModeToDocument(themeMode, customThemeColors);
-  }, [hydrated, theme, themeMode, customThemeColors]);
-
-  // Sync accent colour to CSS custom property
-  useEffect(() => {
-    if (!hydrated) return;
-    document.documentElement.style.setProperty("--accent-color", accentColor);
-  }, [accentColor, hydrated]);
+    applyThemeModeToDocument(themeMode, customThemeColors, accentColor);
+  }, [hydrated, theme, themeMode, customThemeColors, accentColor]);
 
   // Sync editor look data attributes
   const codeBlockTheme = useEditorStore((s) => s.settings.codeBlockTheme);

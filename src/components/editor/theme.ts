@@ -2,13 +2,44 @@ import { EditorView } from "@codemirror/view";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 
-// ---------------------------------------------------------------------------
-// Shared base styles
-// ---------------------------------------------------------------------------
-
-const baseStyles = {
-  fontSize: "14px",
-  fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
+// drawSelection supplies the text fill, including secondary selections.
+const selectionStyles = {
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, & > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "var(--text-selection)",
+  },
+  "&.cm-has-selection .cm-activeLine": { backgroundColor: "transparent" },
+  ".cm-selectionMatch, .cm-searchMatch": {
+    backgroundColor: "transparent",
+    textDecoration: "underline",
+    textDecorationColor: "var(--primary)",
+    textUnderlineOffset: "0.2em",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": { textDecoration: "none" },
+  ".cm-searchMatch .cm-selectionMatch": { textDecoration: "none" },
+  ".cm-panel.cm-search": {
+    padding: "8px 32px 8px 12px",
+    backgroundColor: "var(--card)",
+    color: "var(--foreground)",
+    fontSize: "13px",
+    "& input, & button, & label": { margin: "3px 6px 3px 0" },
+    "& .cm-button, & .cm-textfield": {
+      minHeight: "28px",
+      border: "1px solid var(--border)",
+      borderRadius: "var(--chrome-radius)",
+      background: "var(--background)",
+      color: "var(--foreground)",
+      fontSize: "13px",
+    },
+    "& .cm-button:hover": { background: "var(--surface-hover)" },
+    "& .cm-textfield": { maxWidth: "100%", paddingInline: "8px" },
+    "& .cm-textfield:focus-visible": {
+      borderColor: "var(--ring)",
+      boxShadow: "0 0 0 1px var(--ring)",
+      outline: "none",
+    },
+    "& label": { fontSize: "12px" },
+    "& [name=close]": { top: "9px", right: "8px", margin: "0", padding: "0 5px" },
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -18,23 +49,17 @@ const baseStyles = {
 export const darkTheme = EditorView.theme(
   {
     "&": {
-      ...baseStyles,
       backgroundColor: "transparent",
       color: "oklch(0.985 0 0)",
     },
     ".cm-content": {
       caretColor: "oklch(0.985 0 0)",
       padding: "16px 0",
-      lineHeight: "1.7",
     },
     ".cm-cursor, .cm-dropCursor": {
       borderLeftColor: "oklch(0.985 0 0)",
       borderLeftWidth: "2px",
     },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-      {
-        backgroundColor: "oklch(0.488 0.243 264.376 / 25%)",
-      },
     ".cm-activeLine": {
       backgroundColor: "oklch(1 0 0 / 3%)",
     },
@@ -66,6 +91,7 @@ export const darkTheme = EditorView.theme(
     ".cm-scroller": {
       overflow: "auto",
     },
+    ...selectionStyles,
   },
   { dark: true }
 );
@@ -99,23 +125,17 @@ export const darkHighlightStyle = syntaxHighlighting(
 export const lightTheme = EditorView.theme(
   {
     "&": {
-      ...baseStyles,
       backgroundColor: "transparent",
       color: "oklch(0.145 0 0)",
     },
     ".cm-content": {
       caretColor: "oklch(0.145 0 0)",
       padding: "16px 0",
-      lineHeight: "1.7",
     },
     ".cm-cursor, .cm-dropCursor": {
       borderLeftColor: "oklch(0.145 0 0)",
       borderLeftWidth: "2px",
     },
-    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-      {
-        backgroundColor: "oklch(0.488 0.243 264.376 / 15%)",
-      },
     ".cm-activeLine": {
       backgroundColor: "oklch(0 0 0 / 3%)",
     },
@@ -147,6 +167,7 @@ export const lightTheme = EditorView.theme(
     ".cm-scroller": {
       overflow: "auto",
     },
+    ...selectionStyles,
   },
   { dark: false }
 );

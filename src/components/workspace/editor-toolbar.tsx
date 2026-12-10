@@ -1,99 +1,99 @@
 "use client";
-import { useState } from "react";
+import { useRef, type RefObject } from "react";
 import {
+  CheckCheck, ChevronDown,
   Share2,
   FileOutput,
-  PanelRight,
   MoreHorizontal,
   Globe,
   Trash2,
+  FolderOpen,
+  Pencil,
+  X,
 } from "lucide-react";
-import { useEditorStore, type ViewMode } from "@/lib/store";
+import { useEditorStore, type Tab, type ViewMode } from "@/lib/store";
 import { EditorControls } from "./editor-controls";
-import { ShareDialog } from "@/components/shell/share-dialog";
-import { PublishDialog } from "@/components/shell/publish-dialog";
-import { ExportDialog } from "@/components/shell/export-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-const editorModes: { id: ViewMode; label: string }[] = [
-  { id: "inline", label: "Live" }, { id: "editor", label: "Source" },
-  { id: "split", label: "Split" }, { id: "preview", label: "Preview" },
+const editorModes: { id: ViewMode; label: string; description: string }[] = [
+  { id: "inline", label: "Live", description: "Edit blocks inline as Markdown" },
+  { id: "editor", label: "Source", description: "Edit the full Markdown source" },
+  { id: "split", label: "Split", description: "Show source and preview together" },
+  { id: "preview", label: "Preview", description: "Read the formatted document" },
 ];
 
-export function EditorToolbar({ onInspect }: { onInspect: () => void }) {
-  const tab = useEditorStore((s) =>
-      s.tabs.find((tab) => tab.id === s.activeTabId),
-    ),
-    view = useEditorStore((s) => s.viewMode),
-    setView = useEditorStore((s) => s.setViewMode);
-  const [share, setShare] = useState(false),
-    [exportOpen, setExport] = useState(false),
-    [publish, setPublish] = useState(false);
-  if (!tab) return null;
+export function EditorToolbar() {
+  const view = useEditorStore((s) => s.viewMode);
+  const setView = useEditorStore((s) => s.setViewMode);
   return (
-    <>
+    <div className="markdown-toolbar" data-reading={view === "preview" || undefined}>
       <div className="editor-modebar">
-        {tab.noteType === "note" && (
-          <div className="editor-modes" role="group" aria-label="Editor view">
-            {editorModes.map(({ id, label }) => (
-              <button key={id} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
-            ))}
-          </div>
-        )}
-        <div className="editor-document-actions">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button title="More actions" aria-label="More document actions">
-                <MoreHorizontal size={17} />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {tab.noteType === "note" && (
-                <DropdownMenuItem
-                  onClick={() =>
-                    useEditorStore.getState().createTaskFromSelection()
-                  }
-                >
-                  Create task
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={() => setShare(true)}>
-                <Share2 size={14} />
-                Share
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setExport(true)}>
-                <FileOutput size={14} />
-                Export
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onInspect}>
-                <PanelRight size={14} />
-                Inspector
-              </DropdownMenuItem>
-              {tab.noteType === "note" && (
-                <DropdownMenuItem onClick={() => setPublish(true)}>
-                  <Globe size={14} />
-                  Publish
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => useEditorStore.getState().deleteTab(tab.id)}
-              >
-                <Trash2 size={14} />
-                Move to trash
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <div className="editor-modes" role="group" aria-label="Editor view">
+          {editorModes.map(({ id, label, description }) => (
+            <button type="button" key={id} title={description} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+          ))}
         </div>
       </div>
-      {tab.noteType === "note" && view !== "preview" && <div className="editor-workbar"><EditorControls /></div>}
-      <ShareDialog open={share} onOpenChange={setShare} />
-      <ExportDialog open={exportOpen} onOpenChange={setExport} />
-      <PublishDialog open={publish} onOpenChange={setPublish} />
-    </>
+      {view !== "preview" && <EditorControls />}
+    </div>
+  );
+}
+
+export function DocumentActions({ tab, trigger, onRename, onClose, onAction, labelled = false }: {
+  labelled?: boolean;
+  tab: Tab;
+  trigger: RefObject<HTMLButtonElement | null>;
+  onRename: () => void;
+  onClose: () => void;
+  onAction: (action: "share" | "export" | "publish") => void;
+}) {
+  const projectId = useEditorStore((s) => s.projectData.documents[tab.id]?.projectId);
+  const afterMenuClose = useRef<(() => void) | null>(null);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button ref={trigger} className={labelled ? "workbench-document-options" : "workspace-icon-button"} title="Document actions" aria-label="Document actions">
+          {labelled ? <>Actions <ChevronDown size={14} /></> : <MoreHorizontal size={17} />}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+        const action = afterMenuClose.current;
+        afterMenuClose.current = null;
+        if (!action) return;
+        event.preventDefault();
+        action();
+      }}>
+        <DropdownMenuItem onSelect={() => { afterMenuClose.current = onRename; }}><Pencil size={15} /> Rename document</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => useEditorStore.getState().navigate("files", null, tab.folderId ?? undefined)}>
+          <FolderOpen size={15} /> Show in Files
+        </DropdownMenuItem>
+        {projectId && (
+          <DropdownMenuItem onSelect={() => useEditorStore.getState().navigate("overview", projectId)}>
+            <FolderOpen size={15} /> Open project
+          </DropdownMenuItem>
+        )}
+        {tab.noteType === "note" && (
+          <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => useEditorStore.getState().createTaskFromSelection(); }}>
+            <CheckCheck size={15} /> Create task
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => onAction("share"); }}><Share2 size={15} /> Share</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => onAction("export"); }}><FileOutput size={15} /> Export</DropdownMenuItem>
+        {tab.noteType === "note" && (
+          <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => onAction("publish"); }}><Globe size={15} /> Publish</DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => { afterMenuClose.current = onClose; }}><X size={15} /> Close tab</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onSelect={() => useEditorStore.getState().deleteTab(tab.id)}>
+          <Trash2 size={15} /> Move to trash
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

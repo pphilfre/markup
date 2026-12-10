@@ -67,11 +67,11 @@ export function useGlobalKeybinds() {
       // Toggle file tree sidebar
       "Alt+KeyB": (e: KeyboardEvent) => {
         e.preventDefault();
-        useEditorStore.getState().toggleFileTree();
+        document.dispatchEvent(new Event("toggle-workspace-navigation"));
       },
 
       // Spotlight search — Ctrl+K
-      "Control+KeyK": (e: KeyboardEvent) => {
+      "$mod+KeyK": (e: KeyboardEvent) => {
         e.preventDefault();
         document.dispatchEvent(new CustomEvent("open-spotlight"));
       },

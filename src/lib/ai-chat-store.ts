@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { isFreeAiModelId, type AiNoteEdit } from "./ai-note-edits";
 
 type ModelPricing = {
   prompt?: string;
@@ -37,6 +38,9 @@ export type AiChatMessage = {
   status?: "loading" | "complete";
   details?: string;
   reveal?: boolean;
+  workspaceId?: string;
+  edit?: AiNoteEdit;
+  editTarget?: Omit<AiNoteEdit, "changes" | "state">;
 };
 
 export type AiChatError = {
@@ -59,15 +63,19 @@ type ModelListResponse =
 
 type AiChatState = {
   panelOpen: boolean;
+  draft: string;
   models: AiChatModel[];
   modelStatus: AiChatModelStatus;
   modelError: AiChatError | null;
   selectedModelId: string | null;
+  freeModelsOnly: boolean;
+  setFreeModelsOnly: (value: boolean) => void;
   sendStatus: AiChatSendStatus;
   sendError: AiChatError | null;
   messages: AiChatMessage[];
   attachedNoteIds: string[];
   setPanelOpen: (open: boolean) => void;
+  setDraft: (draft: string) => void;
   togglePanel: () => void;
   setSelectedModelId: (modelId: string | null) => void;
   setSendStatus: (status: AiChatSendStatus, error?: AiChatError | null) => void;
@@ -86,6 +94,16 @@ const MODEL_ENDPOINT = "/api/ai/openrouter";
 const STATUS_ENDPOINT = `${MODEL_ENDPOINT}?status=1`;
 let inflightModels: Promise<void> | null = null;
 let inflightStatus: Promise<void> | null = null;
+let restoredModelPreference = false;
+const FREE_MODEL_PREFERENCE = "markup.ai.free-models-only";
+
+function selectModel(models: AiChatModel[], selected: string | null, freeOnly: boolean) {
+  const available = freeOnly ? models.filter((model) => isFreeAiModelId(model.id)) : models;
+  return available.find((model) => model.id === selected)?.id
+    ?? available.find((model) => model.id === "openrouter/free")?.id
+    ?? available.find((model) => isFreeAiModelId(model.id))?.id
+    ?? (freeOnly ? null : available[0]?.id ?? null);
+}
 
 function formatDetails(details?: unknown): string | undefined {
   if (!details) return undefined;
@@ -151,14 +169,17 @@ function buildModelError(data: ModelListResponse | null): { status: AiChatModelS
 
 export const useAiChatStore = create<AiChatState>((set, get) => ({
   panelOpen: false,
+  draft: "",
   models: [],
   modelStatus: "idle",
   modelError: null,
   selectedModelId: null,
+  freeModelsOnly: true,
   sendStatus: "idle",
   sendError: null,
   messages: [],
   attachedNoteIds: [],
+  setDraft: (draft) => set({ draft }),
 
   setPanelOpen: (open) => {
     set({ panelOpen: open });
@@ -175,7 +196,16 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
     }
   },
 
-  setSelectedModelId: (modelId) => set({ selectedModelId: modelId }),
+  setSelectedModelId: (modelId) => set((state) => ({
+    selectedModelId: selectModel(state.models, modelId, state.freeModelsOnly),
+  })),
+  setFreeModelsOnly: (freeModelsOnly) => {
+    set((state) => ({
+      freeModelsOnly,
+      selectedModelId: selectModel(state.models, state.selectedModelId, freeModelsOnly),
+    }));
+    try { window.localStorage.setItem(FREE_MODEL_PREFERENCE, String(freeModelsOnly)); } catch {}
+  },
 
   setSendStatus: (status, error = null) => set({ sendStatus: status, sendError: error }),
 
@@ -244,6 +274,12 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
   },
 
   ensureModels: async () => {
+    if (!restoredModelPreference && typeof window !== "undefined") {
+      restoredModelPreference = true;
+      try {
+        if (window.localStorage.getItem(FREE_MODEL_PREFERENCE) === "false") set({ freeModelsOnly: false });
+      } catch {}
+    }
     const { modelStatus, models } = get();
     if (modelStatus === "loading") return;
     if (modelStatus === "ready" && models.length > 0) return;
@@ -263,22 +299,12 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
         }
 
         const nextModels = Array.isArray(data.models) ? data.models : [];
-        const currentSelected = get().selectedModelId;
-
-        const DEFAULT_MODEL_ID = "openai/gpt-oss-20b:free";
-        const preferredDefault =
-          nextModels.find((m) => m.id === DEFAULT_MODEL_ID) ?? nextModels[0] ?? null;
-
-        const nextSelected = currentSelected
-          ? (nextModels.find((model) => model.id === currentSelected)?.id ?? preferredDefault?.id ?? null)
-          : (preferredDefault?.id ?? null);
-
-        set({
+        set((state) => ({
           models: nextModels,
           modelStatus: "ready",
           modelError: null,
-          selectedModelId: nextSelected,
-        });
+          selectedModelId: selectModel(nextModels, state.selectedModelId, state.freeModelsOnly),
+        }));
       } catch (error) {
         set({
           modelStatus: "error",

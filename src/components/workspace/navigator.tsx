@@ -1,54 +1,72 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, Clock3, Cloud, FileText, Folder, FolderOpen,
-  HardDrive, Home, Inbox, LogIn, LogOut, MoreHorizontal, Network, PanelLeftClose,
-  Plus, Settings, SquareCheck, Trash2,
+  Check, ChevronDown, ChevronRight, Clock3, FileText, FileType, Folder, FolderOpen, FolderPlus,
+  GitBranch, Home, Inbox, KanbanSquare, LogIn, LogOut, MoreHorizontal, Network, PenTool, Plus, SquareCheck, Trash2, X,
 } from "lucide-react";
 import { FileItem, FileTree, ProfileSelector } from "@/components/shell/file-tree";
 import { getTabWorkspaceId, useEditorStore } from "@/lib/store";
+import { requestWorkspaceImport } from "@/lib/workspace-file-import";
 import { isTaskVisible } from "@/lib/projects";
 import { useAuthState } from "@/components/convex-client-provider";
 import { signIn, signOut } from "@/lib/tauri";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { SaveStatus } from "./save-status";
 
 const mainDestinations = [
-  { page: "home", label: "Home", Icon: Home },
-  { page: "recent", label: "Recent", Icon: Clock3 },
-  { page: "tasks", label: "Tasks", Icon: SquareCheck },
+  { page: "home", label: "Home", Icon: Home, shortcut: "Alt+Shift+1" },
+  { page: "files", label: "Files", Icon: FileText, shortcut: null },
+  { page: "recent", label: "Recent", Icon: Clock3, shortcut: "Alt+Shift+2" },
+  { page: "tasks", label: "Tasks", Icon: SquareCheck, shortcut: "Alt+Shift+3" },
+  { page: "unfiled", label: "Inbox", Icon: Inbox, shortcut: null },
+] as const;
+
+const fileTypes = [
+  { type: "whiteboard", label: "Whiteboard", Icon: PenTool },
+  { type: "mindmap", label: "Mind map", Icon: GitBranch },
+  { type: "kanban", label: "Task board", Icon: KanbanSquare },
+  { type: "pdf", label: "Import PDF", Icon: FileType },
 ] as const;
 
 export function Navigator({
   onCreateProject,
   onNavigate,
+  fileScope,
+  onScopeChange,
 }: {
   onCreateProject: () => void;
   onNavigate?: () => void;
+  fileScope?: string;
+  onScopeChange: (projectId: string) => void;
 }) {
   const data = useEditorStore((s) => s.projectData);
   const tabs = useEditorStore((s) => s.tabs);
   const workspaceId = useEditorStore((s) => s.activeProfileId);
-  const workspace = useEditorStore((s) => s.profiles.find((profile) => profile.id === s.activeProfileId));
   const activeTabId = useEditorStore((s) => s.activeTabId);
   const mode = useEditorStore((s) => s.viewMode);
   const navigation = useEditorStore((s) => s.navigation);
   const navigate = useEditorStore((s) => s.navigate);
   const showIcons = useEditorStore((s) => s.settings.showIconsInSidebar);
+  const iconTheme = useEditorStore((s) => s.settings.iconTheme);
   const hideExtensions = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
   const { isAuthenticated, user } = useAuthState();
-  const [scopes, setScopes] = useState<Record<string, string>>({});
-  const [toolbarVisible, setToolbarVisible] = useState(false);
+  const accountButton = useRef<HTMLButtonElement>(null);
+  const accountName = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email || "Account";
+  const initials = accountName.split(/[\s@]+/).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase();
   const [filesExpanded, setFilesExpanded] = useState(true);
-  const [workspaceExpanded, setWorkspaceExpanded] = useState(true);
+  const [folderDraft, setFolderDraft] = useState<string | null>(null);
+  const folderTrigger = useRef<HTMLButtonElement>(null);
+  const filesToggle = useRef<HTMLButtonElement>(null);
+  const filesId = useId();
   const projects = Object.values(data.projects).filter(
     (project) => project.workspaceId === workspaceId && !project.archivedAt,
   );
-  const scope = projects.find((project) => project.id === scopes[workspaceId]);
+  const scope = projects.find((project) => project.id === fileScope);
   const favourites = tabs.filter((tab) => tab.pinned && getTabWorkspaceId(tab) === workspaceId);
   const openTasks = Object.values(data.tasks).filter((task) =>
     task.workspaceId === workspaceId && task.status !== "done" && isTaskVisible(task, data),
@@ -58,128 +76,184 @@ export function Navigator({
     onNavigate?.();
   };
   const chooseScope = (id: string) => {
-    setScopes((previous) => ({ ...previous, [workspaceId]: id }));
-    go(id ? "overview" : "files", id || null);
+    onScopeChange(id);
+    setFilesExpanded(true);
+    setFolderDraft(null);
   };
-  const showSettings = () => {
-    onNavigate?.();
-    document.dispatchEvent(new CustomEvent("open-settings"));
+  const closeFolderDraft = () => {
+    setFolderDraft(null);
+    folderTrigger.current?.focus();
   };
-
+  const openFolderDraft = () => {
+    setFilesExpanded(true);
+    setFolderDraft("");
+  };
   return (
-    <aside className="markup-navigator" data-hide-navigation-icons={!showIcons || undefined} aria-label="Workspace navigation">
+    <aside className="markup-navigator" data-hide-navigation-icons={!showIcons || undefined} data-icon-theme={iconTheme} aria-label="Workspace navigation">
       <div className="navigator-brand">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button className="markup-wordmark" aria-label="Markup menu">
-              <span className="markup-symbol" aria-hidden="true">M</span>
-              <span>Markup</span>
-              <ChevronDown size={13} aria-hidden />
+        <div className="markup-wordmark">
+          <span className="markup-symbol" aria-hidden="true">M</span>
+          <span>Markup</span>
+        </div>
+        <div className="navigator-brand-actions">
+          {isAuthenticated ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button ref={accountButton} className="navigator-account" aria-label="Account menu" title={accountName}>
+                  <span aria-hidden>{initials}</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel className="max-w-60 truncate">{accountName}</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => {
+                  onNavigate?.();
+                  document.dispatchEvent(new CustomEvent("open-settings", {
+                    detail: { open: true, section: "user", trigger: accountButton.current },
+                  }));
+                }}>Account settings</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => signOut(() => window.location.reload())}><LogOut /> Sign out</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <button className="navigator-sign-in" onClick={() => signIn(() => window.location.reload())}>
+              <LogIn size={15} aria-hidden /> Sign in
             </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={() => go("home")}><Home /> Home</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => {
-              useEditorStore.getState().setViewMode("graph");
-              onNavigate?.();
-            }}><Network /> Knowledge graph</DropdownMenuItem>
-            <DropdownMenuItem onSelect={showSettings}><Settings /> Settings</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => go("trash")}><Trash2 /> Trash</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {isAuthenticated ? (
-              <DropdownMenuItem title={user?.email} onSelect={() => signOut(() => window.location.reload())}><LogOut /> Sign out</DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onSelect={() => signIn(() => window.location.reload())}><LogIn /> Sign in</DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <div className="navigator-brand-divider" />
-        <ProfileSelector />
-        {onNavigate && (
-          <button className="workspace-icon-button sidebar-close" aria-label="Close navigation" onClick={onNavigate}>
-            <PanelLeftClose size={17} />
-          </button>
-        )}
+          )}
+          {onNavigate && (
+            <button className="workspace-icon-button sidebar-close" aria-label="Close navigation" onClick={onNavigate}>
+              <X size={18} aria-hidden />
+            </button>
+          )}
+        </div>
       </div>
+      <div className="navigator-space-switcher"><ProfileSelector onWorkspaceChanged={onNavigate} /></div>
+      <div className="navigator-scroll">
       <nav className="navigator-destinations" aria-label="Main destinations">
-        {mainDestinations.map(({ page, label, Icon }, index) => (
-          <button key={page} aria-label={label} onClick={() => go(page)} aria-current={!activeTabId && mode !== "graph" && navigation.page === page ? "page" : undefined}>
-            <Icon size={18} aria-hidden />
+        {mainDestinations.map(({ page, label, Icon, shortcut }) => (
+          <button key={page} aria-keyshortcuts={shortcut ?? undefined} onClick={() => go(page)} aria-current={!activeTabId && mode !== "graph" && navigation.page === page ? "page" : undefined}>
+            <Icon size={17} aria-hidden />
             <span>{label}</span>
             {page === "tasks" && openTasks > 0 && <span className="navigator-task-count" aria-label={openTasks + " open tasks"}>{openTasks}</span>}
-            <kbd aria-hidden>Alt⇧{index + 1}</kbd>
+            {shortcut && <kbd aria-hidden title={shortcut}>{shortcut.replace("+Shift+", "+⇧")}</kbd>}
           </button>
         ))}
       </nav>
-      <details className="navigator-favourites" open>
-        <summary><ChevronDown size={14} aria-hidden /> Favourites</summary>
+      {favourites.length > 0 && <details className="navigator-favourites" open>
+        <summary><ChevronDown size={14} aria-hidden /> <span>Favourites</span></summary>
         <div className="navigator-favourites-list">
           {favourites.map((tab) => (
             <FileItem
               key={tab.id}
               favourite
               tab={tab}
-              isActive={tab.id === activeTabId}
+              isActive={false}
               onSwitch={() => { useEditorStore.getState().openTab(tab.id); onNavigate?.(); }}
               onClose={() => useEditorStore.getState().deleteTab(tab.id)}
               hideMd={hideExtensions}
               mobile={Boolean(onNavigate)}
             />
           ))}
-          {!favourites.length && <p className="navigator-empty">Pin a file to keep it here.</p>}
         </div>
-      </details>
+      </details>}
       <section className="navigator-workspace" aria-label="Workspace files">
+        <FileTree
+          embedded
+          mobile={Boolean(onNavigate)}
+          onMobileClose={onNavigate}
+          projectScope={scope?.id}
+          itemsExpanded={filesExpanded}
+          itemsId={filesId}
+          onRequestFolder={openFolderDraft}
+          renderHeader={(treeOptions) => (
+            <>
         <div className="navigator-section-row">
-          <button className="navigator-section-toggle" aria-expanded={workspaceExpanded} onClick={() => setWorkspaceExpanded(!workspaceExpanded)}>
-            {workspaceExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            Workspace
+          <button ref={filesToggle} className="navigator-section-toggle" aria-controls={filesId} aria-expanded={filesExpanded}
+            title={scope?.name ?? "Workspace files"} onClick={() => {
+              if (filesExpanded) setFolderDraft(null);
+              setFilesExpanded(!filesExpanded);
+            }}>
+            {filesExpanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+            <span>{scope?.name ?? "Workspace files"}</span>
           </button>
+          <button className="workspace-icon-button" aria-label="New note in sidebar" title="New note" onClick={() => { useEditorStore.getState().requestCreateTab(scope?.folderId); onNavigate?.(); }}><FileText size={16} /></button>
+          <button className="workspace-icon-button" aria-label="Import from device" title="Import from device" onClick={() => requestWorkspaceImport({ folderId: scope?.folderId })}><FileType size={16} /></button>
+          <button ref={folderTrigger} className="workspace-icon-button" title="New folder" aria-label="New folder" onClick={openFolderDraft}><FolderPlus size={16} /></button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className="workspace-icon-button" aria-label="Workspace actions"><MoreHorizontal size={16} /></button>
+              <button className="workspace-icon-button" aria-label="File tree actions" title="File tree actions"><MoreHorizontal size={16} /></button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => { useEditorStore.getState().requestCreateTab(); onNavigate?.(); }}><Plus /> New document</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { useEditorStore.getState().requestCreateTab(scope?.folderId); onNavigate?.(); }}><Plus /> New note</DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger><FileText /> Other file types</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {fileTypes.map(({ type, label, Icon }) => (
+                    <DropdownMenuItem key={type} onSelect={() => {
+                      if (type === "pdf") requestWorkspaceImport({ folderId: scope?.folderId, pdfOnly: true });
+                      else useEditorStore.getState().createProjectDocument(type, undefined, scope?.folderId);
+                      onNavigate?.();
+                    }}><Icon />{label}</DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
               <DropdownMenuItem onSelect={onCreateProject}><Folder /> New project</DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => go("files")}><FileText /> Browse files</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => go("unfiled")}><Inbox /> Organise inbox</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => {
-                setToolbarVisible(!toolbarVisible);
-                setFilesExpanded(true);
-                setWorkspaceExpanded(true);
-              }}><Settings /> {toolbarVisible ? "Hide file tree controls" : "Show file tree controls"}</DropdownMenuItem>
+              {treeOptions}
               {projects.length > 0 && (
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger><FolderOpen /> File tree scope</DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger><FolderOpen /> Show files from</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    <DropdownMenuItem onSelect={() => chooseScope("")}>All files</DropdownMenuItem>
-                    {projects.map((project) => (
-                      <DropdownMenuItem key={project.id} onSelect={() => chooseScope(project.id)}>{project.name}</DropdownMenuItem>
-                    ))}
+                    <DropdownMenuRadioGroup value={scope?.id ?? ""} onValueChange={chooseScope}>
+                      <DropdownMenuRadioItem value="">All files</DropdownMenuRadioItem>
+                      {projects.map((project) => (
+                        <DropdownMenuRadioItem key={project.id} value={project.id}>{project.name}</DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
               )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {workspaceExpanded && (
-          <button className="navigator-root" aria-expanded={filesExpanded} onClick={() => setFilesExpanded(!filesExpanded)}>
-            {filesExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            {filesExpanded ? <FolderOpen size={17} /> : <Folder size={17} />}
-            <span>{scope?.name ?? "Vault"}</span>
-          </button>
+        {scope && filesExpanded && (
+          <button className="navigator-clear-scope" onClick={() => {
+            chooseScope("");
+            filesToggle.current?.focus();
+          }}><X size={13} aria-hidden /> Clear project filter</button>
         )}
-        <div className="navigator-files" hidden={!workspaceExpanded || !filesExpanded}>
-          <FileTree embedded mobile={Boolean(onNavigate)} onMobileClose={onNavigate} projectScope={scope?.id} toolbarVisible={toolbarVisible} />
-        </div>
+        {folderDraft !== null && filesExpanded && (
+          <form className="navigator-folder-form" onSubmit={(event) => {
+            event.preventDefault();
+            if (!folderDraft.trim()) return;
+            useEditorStore.getState().createFolder(folderDraft.trim(), scope?.folderId);
+            closeFolderDraft();
+          }} onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeFolderDraft();
+          }}>
+            <Folder size={15} aria-hidden />
+            <input autoFocus aria-label="Folder name" placeholder="Folder name" maxLength={120}
+              value={folderDraft} onChange={(event) => setFolderDraft(event.target.value)} />
+            <button type="submit" className="workspace-icon-button" aria-label="Create folder" title="Create folder" disabled={!folderDraft.trim()}><Check size={15} /></button>
+            <button type="button" className="workspace-icon-button" aria-label="Cancel new folder" title="Cancel" onClick={closeFolderDraft}><X size={15} /></button>
+          </form>
+        )}
+            </>
+          )}
+        />
       </section>
-      <div className="navigator-footer">
-        {isAuthenticated ? <Cloud size={17} /> : <HardDrive size={16} />}
-        <span className="navigator-footer-label">{workspace?.name ?? "Workspace"} ({isAuthenticated ? "Cloud" : "Local"})</span>
-        <SaveStatus compact iconOnly />
       </div>
+      <nav className="navigator-footer navigator-utilities" aria-label="Workspace tools">
+        <button aria-current={mode === "graph" ? "page" : undefined} onClick={() => {
+          useEditorStore.getState().setViewMode("graph");
+          onNavigate?.();
+        }}><Network size={15} /> Graph</button>
+        <button aria-current={!activeTabId && mode !== "graph" && navigation.page === "trash" ? "page" : undefined}
+          onClick={() => go("trash")}><Trash2 size={15} /> Trash</button>
+      </nav>
     </aside>
   );
 }

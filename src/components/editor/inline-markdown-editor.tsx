@@ -1,438 +1,300 @@
 "use client";
 
-/**
- * Inline Markdown Editor
- *
- * Each line renders as formatted Markdown when it loses focus.
- * Clicking/focusing a line returns it to raw Markdown syntax for editing.
- */
-
-import React, { useState, useRef, useCallback, useEffect, useMemo, isValidElement, cloneElement } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import remarkSupersub from "remark-supersub";
-import { remarkDefinitionList, defListHastHandlers } from "remark-definition-list";
-import rehypeRaw from "rehype-raw";
-import rehypeKatex from "rehype-katex";
-import rehypeHighlight from "rehype-highlight";
-import { markdownLanguage } from "@codemirror/lang-markdown";
-import { resolveDocumentLink } from "@/lib/document-links";
-import { titleWithoutExtension } from "@/lib/projects";
-import { MermaidBlock } from "./markdown-preview";
-import { Button } from "@/components/ui/button";
-import { AlertCircle, AlertTriangle, Info, Lightbulb, Pin } from "lucide-react";
-import "katex/dist/katex.min.css";
-import { emojify } from "node-emoji";
+import {
+  createContext, useContext, useEffect, useLayoutEffect, useRef, useState,
+  type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent,
+} from "react";
+import type { ExtraProps } from "react-markdown";
 import { useEditorStore } from "@/lib/store";
+import { markdownListBreak, markdownTypingEdit } from "@/lib/markdown-typing";
+import { EditorContextMenu } from "./context-menu";
+import { MarkdownPreview, markdownSheetStyle } from "./markdown-preview";
 
-const HIGHLIGHT_MARK_PATTERN = /==([^=\n]+)==/g;
-
-/**
- * Applies single-line markdown preprocessing shortcuts before rendering.
- */
-function preprocessLine(line: string): string {
-  let out = emojify(line, { fallback: (name) => `:${name}:` });
-  out = out.replace(HIGHLIGHT_MARK_PATTERN, "<mark>$1</mark>");
-  return out;
-}
-
-const ADMONITION_TYPES: Record<string, { color: string; Icon: typeof Info; label: string }> = {
-  NOTE: { color: "var(--primary)", Icon: Info, label: "Note" },
-  TIP: { color: "var(--success)", Icon: Lightbulb, label: "Tip" },
-  IMPORTANT: { color: "var(--primary)", Icon: Pin, label: "Important" },
-  WARNING: { color: "#da9b5d", Icon: AlertTriangle, label: "Warning" },
-  CAUTION: { color: "var(--destructive)", Icon: AlertCircle, label: "Caution" },
+type Block = { first: number; last: number; kind: string };
+const CLOSING_BRACKETS: Partial<Record<string, string>> = { "(": ")", "[": "]", "{": "}" };
+type Edit = Block & {
+  source: string;
+  start: number;
+  tail: number;
+  anchor: number;
 };
 
-/**
- * Parses GitHub-style admonition markers from blockquote children.
- */
-function parseAdmonition(children: React.ReactNode): { type: string; content: React.ReactNode } | null {
-  const childArr = Array.isArray(children) ? children : [children];
-  if (childArr.length === 0) return null;
-  const firstIdx = childArr.findIndex((c) => isValidElement(c));
-  if (firstIdx === -1) return null;
-  const first = childArr[firstIdx] as React.ReactElement<{ children?: React.ReactNode }>;
-  const pChildren = first.props?.children;
-  if (pChildren == null) return null;
-  const textParts = Array.isArray(pChildren) ? pChildren : [pChildren];
-  const firstText = textParts.find((p: unknown) => typeof p === "string") as string | undefined;
-  if (!firstText) return null;
-  const match = firstText.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i);
-  if (!match) return null;
-  const type = match[1].toUpperCase();
-  const remainingText = firstText.slice(match[0].length);
-  const newFirstParts = [remainingText, ...textParts.filter((p: unknown) => p !== firstText)].filter(Boolean);
-  const newFirst = newFirstParts.length > 0
-    ? cloneElement(first, {}, ...(newFirstParts.length === 1 ? [newFirstParts[0]] : newFirstParts))
-    : null;
-  const rest = childArr.slice(firstIdx + 1).filter(
-    (c) => typeof c !== "string" || c.trim().length > 0
-  );
-  const content = newFirst ? [newFirst, ...rest] : rest;
-  return { type, content };
+const LiveContext = createContext<{
+  edit: Edit | null;
+  open: (block: Block, textBeforeCaret?: string, atStart?: boolean) => void;
+} | null>(null);
+
+function renderedTextBeforeCaret(event: MouseEvent<HTMLElement>) {
+  const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
+  if (!caret || !event.currentTarget.contains(caret.startContainer)) return;
+  const range = document.createRange();
+  range.setStart(event.currentTarget, 0);
+  range.setEnd(caret.startContainer, caret.startOffset);
+  return range.toString();
 }
 
-interface LineProps {
-  lineIndex: number;
-  text: string;
-  isActive: boolean;
-  onFocus: (idx: number) => void;
-  onBlur: () => void;
-  onToggleTask: (idx: number, checked: boolean) => void;
-  onChange: (idx: number, value: string) => void;
-  onKeyDown: (idx: number, e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
-  onActiveTextarea: (lineIndex: number, el: HTMLTextAreaElement | null) => void;
-  onSelectionChange: (lineIndex: number, from: number, to: number) => void;
-  settings: {
-    fontFamily: string;
-    fontSize: number;
-    lineHeight: number;
-    spellCheck: boolean;
-    autoPunctuation: boolean;
-    suggestCorrectionsOnDoubleTap: boolean;
-  };
-}
+function LiveBlock({ node, children, ...props }: ComponentPropsWithoutRef<"div"> & ExtraProps) {
+  const live = useContext(LiveContext);
+  const first = Number(node?.properties.dataLiveStart);
+  const last = Number(node?.properties.dataLiveEnd);
+  const kind = String(node?.properties.dataLiveKind ?? "");
+  if (!live || !Number.isFinite(first) || !Number.isFinite(last)) return <div {...props}>{children}</div>;
 
-/**
- * Renders a single editable markdown line, toggling between preview and textarea modes.
- */
-function InlineLine({ lineIndex, text, isActive, onFocus, onBlur, onToggleTask, onChange, onKeyDown, onActiveTextarea, onSelectionChange, settings }: LineProps) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Auto-focus textarea when this line becomes active
-  useEffect(() => {
-    if (isActive && textareaRef.current) {
-      textareaRef.current.focus();
-      // Place cursor at end
-      const len = textareaRef.current.value.length;
-      textareaRef.current.setSelectionRange(len, len);
-      onActiveTextarea(lineIndex, textareaRef.current);
-      onSelectionChange(lineIndex, len, len);
-    }
-    if (!isActive) {
-      onActiveTextarea(lineIndex, null);
-    }
-  }, [isActive, lineIndex, onActiveTextarea, onSelectionChange]);
-
-  // Auto-resize textarea height
-  useEffect(() => {
-    const textarea = textareaRef.current;
-    if (isActive && textarea) {
-      textarea.style.removeProperty("height");
-      textarea.style.height = `${textarea.scrollHeight}px`;
-    }
-  }, [isActive, text]);
-
-  const style: React.CSSProperties = {
-    fontFamily: settings.fontFamily,
-    fontSize: settings.fontSize,
-    lineHeight: settings.lineHeight,
-  };
-
-  if (isActive) {
-    return (
-      <textarea
-        ref={textareaRef}
-        value={text}
-        onChange={(e) => onChange(lineIndex, e.target.value)}
-        onBlur={onBlur}
-        onKeyDown={(e) => onKeyDown(lineIndex, e)}
-        onSelect={(e) => {
-          onSelectionChange(lineIndex, e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0);
-        }}
-        onFocus={() => {
-          if (textareaRef.current) {
-            onActiveTextarea(lineIndex, textareaRef.current);
-            onSelectionChange(
-              lineIndex,
-              textareaRef.current.selectionStart ?? 0,
-              textareaRef.current.selectionEnd ?? 0
-            );
-          }
-        }}
-        aria-label={"Markdown line " + (lineIndex + 1)}
-        data-document-line={lineIndex + 1}
-        rows={1}
-        className="w-full resize-none overflow-hidden bg-transparent outline-none border-none p-0 m-0 block"
-        style={style}
-        spellCheck={settings.spellCheck}
-        autoCorrect={settings.spellCheck && settings.suggestCorrectionsOnDoubleTap ? "on" : "off"}
-        autoComplete={settings.spellCheck && settings.suggestCorrectionsOnDoubleTap ? "on" : "off"}
-        autoCapitalize={settings.autoPunctuation ? "sentences" : "off"}
-      />
-    );
-  }
-
-  if (!text.trim()) {
-    return <div onClick={() => onFocus(lineIndex)} className="markdown-live-blank cursor-text w-full" />;
-  }
-
-  const readingStyle = { ...style, fontFamily: settings.fontFamily === "var(--font-geist-mono), ui-monospace, monospace" ? "var(--font-geist-sans)" : settings.fontFamily };
-  const processed = preprocessLine(text).replace(/\[\[([^\]]+)\]\]/g, (_, title: string) =>
-    "[" + title + "](#wiki/" + encodeURIComponent(title) + ")");
-
+  const block = { first, last, kind };
+  if (live.edit && first > live.edit.first && last <= live.edit.last) return null;
+  const editing = live.edit?.first === first && live.edit.kind === kind;
   return (
     <div
-      data-document-line={lineIndex + 1}
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          onFocus(lineIndex);
-        }
-      }}
+      className="markdown-live-block"
+      data-live-line={first}
+      data-live-last={last}
+      data-live-kind={kind}
+      data-editing={editing || undefined}
+      tabIndex={editing ? undefined : 0}
       onClick={(event) => {
-        if (!(event.target instanceof Element) || !event.target.closest("a, button, input")) onFocus(lineIndex);
+        if (editing || (event.target as Element).closest("a, button, input, textarea, select")) return;
+        if (window.getSelection()?.type === "Range") return;
+        live.open(block, renderedTextBeforeCaret(event));
       }}
-      className="cursor-text w-full [&_p]:m-0 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-semibold [&_strong]:font-bold [&_em]:italic [&_code]:bg-muted [&_code]:px-1 [&_code]:rounded [&_code]:text-sm [&_mark]:bg-yellow-200 [&_mark]:dark:bg-yellow-800 [&_mark]:px-0.5 [&_del]:line-through [&_del]:opacity-60 [&_sup]:text-xs [&_sup]:align-super [&_sub]:text-xs [&_sub]:align-sub"
-      style={readingStyle}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        live.open(block, undefined, true);
+      }}
     >
-      <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath, remarkSupersub, remarkDefinitionList]}
-        remarkRehypeOptions={{ handlers: defListHastHandlers, allowDangerousHtml: true }}
-        rehypePlugins={[rehypeRaw, rehypeKatex]}
-        components={{
-          input: ({ type, checked }) => type === "checkbox" ? (
-            <input type="checkbox" aria-label="Toggle checklist item" checked={Boolean(checked)} onChange={(event) => onToggleTask(lineIndex, event.target.checked)} />
-          ) : null,
-          a: ({ href, children }) => {
-            if (!href?.startsWith("#note/") && !href?.startsWith("#wiki/")) {
-              return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-            }
-            const state = useEditorStore.getState();
-            let target = resolveDocumentLink(href, state.tabs, state.activeProfileId);
-            if (href.startsWith("#wiki/")) {
-              try {
-                const name = titleWithoutExtension(decodeURIComponent(href.slice(6))).toLowerCase();
-                target = state.tabs.find((tab) => (tab.workspaceId ?? "default") === state.activeProfileId &&
-                  titleWithoutExtension(tab.title).toLowerCase() === name);
-              } catch { /* A malformed link has no destination. */ }
-            }
-            return <button type="button" className="text-primary underline underline-offset-2" disabled={!target} onClick={() => target && state.openTab(target.id)}>{children}</button>;
-          },
-          // Prevent wrapping in <p> for single-line content
-          p: ({ children }) => <span>{children}</span>,
-          blockquote: ({ children, ...props }) => {
-            const admonition = parseAdmonition(children);
-            if (admonition) {
-              const config = ADMONITION_TYPES[admonition.type];
-              if (config) {
-                return (
-                  <div
-                    className="admonition my-1 rounded-md border p-2.5"
-                    style={{ borderColor: config.color, background: "color-mix(in srgb, " + config.color + " 9%, var(--background))" }}
-                  >
-                    <div className="mb-1 flex items-center gap-1.5 font-semibold text-sm" style={{ color: config.color }}>
-                      <config.Icon size={15} aria-hidden />
-                      <span>{config.label}</span>
-                    </div>
-                    <div className="text-sm leading-relaxed">{admonition.content}</div>
-                  </div>
-                );
-              }
-            }
-            return <blockquote {...props}>{children}</blockquote>;
-          },
-        }}
-      >
-        {processed}
-      </ReactMarkdown>
+      {editing && live.edit ? <LiveInput edit={live.edit} /> : children}
     </div>
   );
 }
 
-/**
- * Main inline markdown editor that manages line-level editing and selection sync.
- */
-export function InlineMarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => void } = {}) {
-  const activeTabId = useEditorStore((s) => s.activeTabId);
-  const tabs = useEditorStore((s) => s.tabs);
-  const updateContent = useEditorStore((s) => s.updateContent);
+const InputContext = createContext<{
+  content: string;
+  change: (value: string) => void;
+  close: () => void;
+  navigate: (direction: -1 | 1) => boolean;
+  backspace: () => boolean;
+} | null>(null);
+
+function LiveInput({ edit }: { edit: Edit }) {
+  const live = useContext(InputContext)!;
   const settings = useEditorStore((s) => s.settings);
-  const setInlineTextarea = useEditorStore((s) => s.setInlineTextarea);
-  const setInlineSelection = useEditorStore((s) => s.setInlineSelection);
-  const insertNoteLink = useEditorStore((s) => s.insertNoteLink);
-
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-  const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const lines = useMemo(() => (activeTab?.content ?? "").split("\n"), [activeTab?.content]);
-  const blocks = useMemo(() => {
-    const text = activeTab?.content ?? "";
-    const lineStarts = new Map<number, number>();
-    let offset = 0;
-    lines.forEach((line, index) => {
-      lineStarts.set(offset, index);
-      offset += line.length + 1;
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const value = live.content.slice(edit.start, live.content.length - edit.tail);
+  const updateSelection = (input: HTMLTextAreaElement) => {
+    useEditorStore.getState().setInlineSelection({
+      start: edit.start, from: input.selectionStart, to: input.selectionEnd,
     });
-    const entries = new Map<number, { end: number; kind: string; chart?: string }>();
-    markdownLanguage.parser.parse(text).iterate({
-      enter(node) {
-        if (node.node.parent?.name !== "Document") return;
-        if (!["FencedCode", "CodeBlock", "Table", "SetextHeading1", "SetextHeading2"].includes(node.name)) return;
-        const start = lineStarts.get(node.from);
-        if (start === undefined) return;
-        const source = text.slice(node.from, node.to);
-        const end = start + source.split("\n").length - 1;
-        const info = node.node.getChild("CodeInfo");
-        const chart = info && text.slice(info.from, info.to).trim() === "mermaid"
-          ? (() => {
-              const code = node.node.getChild("CodeText");
-              return code ? text.slice(code.from, code.to) : "";
-            })()
-          : undefined;
-        entries.set(start, { end, kind: node.name, chart });
-      },
-    });
-    return entries;
-  }, [activeTab?.content, lines]);
-
-  const registerTextarea = useCallback((lineIndex: number, element: HTMLTextAreaElement | null) => {
-    if (activeLineIdx !== lineIndex) return;
-    setInlineTextarea(element);
-  }, [activeLineIdx, setInlineTextarea]);
-
-  const updateSelection = useCallback((lineIndex: number, from: number, to: number) => {
-    if (activeLineIdx === lineIndex) setInlineSelection({ lineIndex, from, to });
-  }, [activeLineIdx, setInlineSelection]);
-
-  const handleFocus = useCallback((idx: number) => setActiveLineIdx(idx), []);
-
-  const handleBlur = useCallback(() => {
-    setActiveLineIdx(null);
-    setInlineTextarea(null);
-    setInlineSelection(null);
-  }, [setInlineTextarea, setInlineSelection]);
-
-  const handleChange = useCallback(
-    (idx: number, value: string) => {
-      if (!activeTab) return;
-      // value may contain newlines from paste — split and insert
-      const newLines = [...lines];
-      const valueLines = value.split("\n");
-      newLines.splice(idx, 1, ...valueLines);
-      updateContent(activeTab.id, newLines.join("\n"));
-      if (valueLines.length > 1) {
-        setActiveLineIdx(idx + valueLines.length - 1);
-      }
-    },
-    [activeTab, lines, updateContent]
-  );
-
-  const toggleTask = (idx: number, checked: boolean) => {
-    handleChange(idx, lines[idx].replace(/^(\s*(?:[-+*]|\d+[.)])\s+\[)[ xX](\])/, (_, prefix, suffix) =>
-      prefix + (checked ? "x" : " ") + suffix));
   };
 
-  const tryAutoPunctuation = useCallback(
-    (idx: number, e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-      if (!settings.autoPunctuation || e.key !== " ") return false;
-      if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+  useLayoutEffect(() => {
+    const input = ref.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(edit.anchor, edit.anchor);
+    const state = useEditorStore.getState();
+    state.setInlineTextarea(input);
+    state.setInlineSelection({ start: edit.start, from: input.selectionStart, to: input.selectionEnd });
+    return () => {
+      if (useEditorStore.getState().inlineTextarea !== input) return;
+      state.setInlineTextarea(null);
+      state.setInlineSelection(null);
+    };
+  }, [edit]);
 
-      const input = e.currentTarget;
-      const selStart = input.selectionStart ?? 0;
-      const selEnd = input.selectionEnd ?? 0;
-      const lineText = lines[idx] ?? "";
-
-      const hasSelection = selStart !== selEnd;
-      const canInsertSentenceBreak =
-        selStart >= 2 && lineText[selStart - 1] === " " && /[A-Za-z0-9\])"']/.test(lineText[selStart - 2]);
-
-      if (hasSelection || !canInsertSentenceBreak) return false;
-
-      e.preventDefault();
-      if (!activeTab) return true;
-
-      const updatedLine = `${lineText.slice(0, selStart - 1)}. ${lineText.slice(selStart)}`;
-      const newLines = [...lines];
-      newLines[idx] = updatedLine;
-      updateContent(activeTab.id, newLines.join("\n"));
-
-      queueMicrotask(() => {
-        const cursorPos = selStart + 1;
-        input.setSelectionRange(cursorPos, cursorPos);
-        setInlineSelection({ lineIndex: idx, from: cursorPos, to: cursorPos });
+  function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const input = event.currentTarget;
+    const { selectionStart: from, selectionEnd: to } = input;
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      const target = input.closest<HTMLElement>(".markdown-live-block") ?? input.closest<HTMLElement>(".markdown-live-scroll");
+      live.close();
+      requestAnimationFrame(() => target?.focus({ preventScroll: true }));
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (key === "b" || key === "i")) {
+      event.preventDefault();
+      updateSelection(input);
+      const marker = key === "b" ? "**" : "*";
+      useEditorStore.getState().wrapSelection(marker, marker);
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (from === to && from === 0 && event.key === "Backspace" && live.backspace()) {
+      event.preventDefault();
+      return;
+    }
+    if (!event.shiftKey && from === to && from === 0 && (event.key === "ArrowLeft" || event.key === "ArrowUp") && live.navigate(-1)) {
+      event.preventDefault();
+    }
+    if (!event.shiftKey && from === to && to === value.length && (event.key === "ArrowRight" || event.key === "ArrowDown") && live.navigate(1)) {
+      event.preventDefault();
+    }
+    if (edit.kind === "pre") return;
+    const before = value.slice(value.lastIndexOf("\n", from - 1) + 1, from);
+    const after = value.slice(to);
+    const applyEdit = (back: number, text: string, offset: number) => {
+      event.preventDefault();
+      live.change(value.slice(0, from - back) + text + after);
+      requestAnimationFrame(() => {
+        const cursor = from - back + offset;
+        input.setSelectionRange(cursor, cursor);
+        updateSelection(input);
       });
-      return true;
-    },
-    [activeTab, lines, setInlineSelection, settings.autoPunctuation, updateContent]
-  );
-
-  const tryLineNavigation = useCallback(
-    (idx: number, e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-      if (!activeTab) return false;
-
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        const newLines = [...lines];
-        newLines.splice(idx + 1, 0, "");
-        updateContent(activeTab.id, newLines.join("\n"));
-        setActiveLineIdx(idx + 1);
-        return true;
+    };
+    if (event.key === "Enter" && !event.shiftKey && from === to && (!after || after.startsWith("\n"))) {
+      const list = markdownListBreak(before, settings.continueListOnEnter, settings.autoFormatLists);
+      if (list) {
+        const text = list.empty ? "" : "\n" + list.prefix;
+        applyEdit(list.empty ? before.length : 0, text, text.length);
       }
-
-      if (e.key === "Backspace" && lines[idx] === "" && lines.length > 1) {
-        e.preventDefault();
-        const newLines = [...lines];
-        newLines.splice(idx, 1);
-        updateContent(activeTab.id, newLines.join("\n"));
-        setActiveLineIdx(Math.max(0, idx - 1));
-        return true;
+      return;
+    }
+    if (event.key.length === 1) {
+      const change = markdownTypingEdit(settings, before, value.slice(from, to), event.key, after);
+      if (change) {
+        applyEdit(change.back, change.text, change.cursor);
+        return;
       }
-
-      if (e.key === "ArrowUp" && idx > 0) {
-        e.preventDefault();
-        setActiveLineIdx(idx - 1);
-        return true;
+      if (settings.autoCloseBrackets) {
+        const closing = CLOSING_BRACKETS[event.key];
+        if (closing && (from !== to || !after || /^[\s)\]}]/.test(after))) {
+          applyEdit(0, event.key + value.slice(from, to) + closing, to - from + 1);
+        } else if (from === to && /^[)\]}]$/.test(event.key) && after.startsWith(event.key)) {
+          applyEdit(0, "", 1);
+        }
       }
-
-      if (e.key === "ArrowDown" && idx < lines.length - 1) {
-        e.preventDefault();
-        setActiveLineIdx(idx + 1);
-        return true;
-      }
-
-      return false;
-    },
-    [activeTab, lines, updateContent]
-  );
-
-  const handleKeyDown = useCallback(
-    (idx: number, e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (tryAutoPunctuation(idx, e)) return;
-      tryLineNavigation(idx, e);
-    },
-    [tryAutoPunctuation, tryLineNavigation]
-  );
-
-  /**
-   * Emits normalized scroll progress for parent preview sync.
-   */
-  const handleContainerScroll = useCallback(
-    (event: React.UIEvent<HTMLDivElement>) => {
-      if (!onScroll) return;
-      const el = event.currentTarget;
-      const max = el.scrollHeight - el.clientHeight;
-      onScroll(max > 0 ? el.scrollTop / max : 0);
-    },
-    [onScroll]
-  );
-
-  if (!activeTab) {
-    return (
-      <div className="flex flex-1 items-center justify-center text-muted-foreground">
-        <p className="text-sm">No tab open</p>
-      </div>
-    );
+    }
   }
 
   return (
+    <EditorContextMenu readInlineRange={() => {
+      const input = ref.current;
+      if (!input) return null;
+      const { value, selectionStart: from, selectionEnd: to } = input;
+      return {
+        text: value.slice(from, to),
+        replace: (text) => {
+          if (ref.current !== input || input.value !== value) return;
+          live.change(value.slice(0, from) + text + value.slice(to));
+          requestAnimationFrame(() => {
+            const cursor = from + text.length;
+            input.focus({ preventScroll: true });
+            input.setSelectionRange(cursor, cursor);
+            updateSelection(input);
+          });
+        },
+      };
+    }}>
+      <textarea
+        ref={ref}
+        className="markdown-live-input"
+        data-document-line={edit.first}
+        rows={1}
+        value={value}
+        onChange={(event) => {
+          live.change(event.currentTarget.value);
+          updateSelection(event.currentTarget);
+        }}
+        onSelect={(event) => updateSelection(event.currentTarget)}
+        onBlur={(event) => {
+          if (event.relatedTarget instanceof Element && event.relatedTarget.closest(".editor-workbar, [role='menu'], [role='dialog']")) return;
+          live.close();
+        }}
+        onKeyDown={handleKey}
+        aria-label={live.content.trim() ? `Markdown block starting on line ${edit.first}` : "Markdown editor"}
+        placeholder={live.content.trim() ? undefined : "Write in Markdown…"}
+        spellCheck={settings.spellCheck}
+        wrap={settings.wordWrap ? "soft" : "off"}
+        style={{ tabSize: settings.tabSize }}
+        autoCorrect={settings.spellCheck && settings.suggestCorrectionsOnDoubleTap ? "on" : "off"}
+        autoCapitalize={settings.autoPunctuation ? "sentences" : "off"}
+      />
+    </EditorContextMenu>
+  );
+}
+
+export function InlineMarkdownEditor() {
+  const tab = useEditorStore((s) => s.tabs.find(({ id }) => id === s.activeTabId));
+  return tab ? <LiveDocument key={tab.id} id={tab.id} content={tab.content} /> : null;
+}
+
+function LiveDocument({ id, content }: { id: string; content: string }) {
+  const settings = useEditorStore((s) => s.settings);
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const source = edit?.source ?? content;
+  useEffect(() => {
+    const reset = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === id) setEdit(null);
+    };
+    document.addEventListener("markup-ai-note-edit", reset);
+    return () => document.removeEventListener("markup-ai-note-edit", reset);
+  }, [id]);
+
+  function open(block: Block, textBeforeCaret?: string, atStart = false) {
+    const current = useEditorStore.getState().tabs.find((tab) => tab.id === id)?.content ?? content;
+    // Read the rendered snapshot when moving directly between blocks after a multiline edit.
+    const lines = source.split("\n");
+    const afterEdit = edit && block.first > edit.last;
+    const shift = afterEdit ? current.length - edit.source.length : 0;
+    const start = lines.slice(0, block.first - 1).reduce((offset, line) => offset + line.length + 1, 0) + shift;
+    const end = block.kind === "end" || edit?.first === block.first
+      ? current.length - (block.kind === "end" ? 0 : edit?.tail ?? 0)
+      : Math.min(current.length, start + lines.slice(block.first - 1, block.last).join("\n").length);
+    const lineShift = afterEdit ? current.slice(0, start).split("\n").length - block.first : 0;
+    const value = current.slice(start, end);
+    const text = textBeforeCaret?.trimEnd();
+    const fragment = text?.match(/[^\s]+(?:\s+[^\s]+){0,2}$/)?.[0];
+    const match = fragment ? value.indexOf(fragment) : -1;
+    const lastWord = fragment?.split(/\s+/).at(-1) ?? "";
+    const wordMatch = lastWord ? value.indexOf(lastWord) : -1;
+    const anchor = atStart || textBeforeCaret === "" ? 0 : match >= 0
+      ? match + fragment!.length : wordMatch >= 0 ? wordMatch + lastWord.length : value.length;
+    setEdit({
+      ...block, first: block.first + lineShift, last: block.last + lineShift,
+      source: current, start, tail: current.length - end, anchor,
+    });
+  }
+
+  function openEnd() {
+    const blocks = sheet.current?.querySelectorAll<HTMLElement>("[data-live-line]");
+    const last = blocks?.[blocks.length - 1];
+    const lastLine = source.split("\n").length;
+    if (last && Number(last.dataset.liveLast) === lastLine) {
+      open({ first: Number(last.dataset.liveLine), last: lastLine, kind: last.dataset.liveKind ?? "" });
+    } else {
+      open({ first: lastLine, last: lastLine, kind: "end" });
+    }
+  }
+
+  const close = () => setEdit(null);
+  const navigate = (direction: -1 | 1) => {
+    const blocks = Array.from(sheet.current?.querySelectorAll<HTMLElement>("[data-live-line]") ?? []);
+    const index = blocks.findIndex((block) => Number(block.dataset.liveLine) === edit?.first);
+    const node = blocks[index < 0 ? blocks.length - 1 : index + direction];
+    if (node) {
+      open({ first: Number(node.dataset.liveLine), last: Number(node.dataset.liveLast), kind: node.dataset.liveKind ?? "" }, undefined, direction === 1);
+      return true;
+    }
+    return false;
+  };
+
+  return (
     <div
-      ref={containerRef}
-      onScroll={handleContainerScroll}
+      ref={(element) => {
+        if (!element) return;
+        const focus = () => {
+          const input = useEditorStore.getState().inlineTextarea;
+          if (input && element.contains(input)) input.focus({ preventScroll: true });
+          else openEnd();
+        };
+        element.addEventListener("focus-live-markdown", focus);
+        return () => element.removeEventListener("focus-live-markdown", focus);
+      }}
+      className="markdown-live-scroll markdown-reading-scroll flex-1 overflow-auto"
+      tabIndex={-1}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("text/tab-id")) {
           event.preventDefault();
@@ -443,72 +305,45 @@ export function InlineMarkdownEditor({ onScroll }: { onScroll?: (fraction: numbe
         const tabId = event.dataTransfer.getData("text/tab-id");
         if (!tabId) return;
         event.preventDefault();
-        insertNoteLink(tabId);
+        const state = useEditorStore.getState();
+        if (state.inlineSelection) {
+          state.insertNoteLink(tabId);
+        } else {
+          openEnd();
+          requestAnimationFrame(() => useEditorStore.getState().insertNoteLink(tabId));
+        }
       }}
-      className="markdown-live-scroll flex-1 overflow-auto"
-      style={{ paddingInline: "min(" + settings.editorMargin + "px, 6vw)" }}
     >
-      <div className="markdown-live-sheet" style={{
-        maxWidth: settings.maxLineWidth > 0 ? settings.maxLineWidth + "ch" : undefined,
-      }}>
-        {(() => {
-          const rendered = [];
-          for (let idx = 0; idx < lines.length; idx++) {
-            const block = blocks.get(idx);
-            if (block && (activeLineIdx === null || activeLineIdx < idx || activeLineIdx > block.end)) {
-              const start = idx;
-              rendered.push(
-                <div className="markdown-live-block markdown-body" key={start} data-document-line={start + 1} tabIndex={-1}>
-                  {block.chart !== undefined ? <MermaidBlock chart={block.chart} /> : (
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex, rehypeHighlight]}>
-                      {lines.slice(start, block.end + 1).join("\n")}
-                    </ReactMarkdown>
-                  )}
-                  <Button size="xs" variant="ghost" onClick={() => handleFocus(start)}>
-                    Edit {block.chart !== undefined ? "diagram" : block.kind === "Table" ? "table" : block.kind.startsWith("Setext") ? "heading" : "code"}
-                  </Button>
-                </div>,
-              );
-              idx = block.end;
-              continue;
-            }
-            rendered.push(
-              <InlineLine
-                key={idx}
-                lineIndex={idx}
-                text={lines[idx]}
-                isActive={activeLineIdx === idx}
-                onFocus={handleFocus}
-                onBlur={handleBlur}
-                onToggleTask={toggleTask}
-                onChange={handleChange}
-                onKeyDown={handleKeyDown}
-                onActiveTextarea={registerTextarea}
-                onSelectionChange={updateSelection}
-                settings={settings}
-              />,
-            );
-            if (idx === 0 && /^#\s/.test(lines[0]) && activeTab.tags.length > 0) {
-              rendered.push(
-                <div className="inspector-tags markdown-live-tags" key="document-tags" aria-label="Document tags">
-                  {activeTab.tags.map((tag) => <span key={tag}>{tag}</span>)}
-                </div>,
-              );
-            }
-          }
-          return rendered;
-        })()}
-        {/* Click below last line to add new line */}
-        <div
-          className="min-h-[40px] cursor-text"
-          onClick={() => {
-            if (!activeTab) return;
-            const newLines = [...lines, ""];
-            updateContent(activeTab.id, newLines.join("\n"));
-            setActiveLineIdx(newLines.length - 1);
-          }}
-        />
-      </div>
+      <article ref={sheet} className="markdown-body markdown-reading-sheet markdown-live-sheet" style={markdownSheetStyle(settings)}>
+        <LiveContext.Provider value={{ edit, open }}>
+          <InputContext.Provider value={{
+            content, close, navigate,
+            backspace: () => {
+              if (!edit || edit.start === 0) return false;
+              const current = useEditorStore.getState().tabs.find((tab) => tab.id === id)?.content ?? content;
+              const previous = Array.from(sheet.current?.querySelectorAll<HTMLElement>("[data-live-line]") ?? [])
+                .findLast((block) => Number(block.dataset.liveLine) < edit.first);
+              const first = Number(previous?.dataset.liveLine ?? edit.first);
+              const start = previous ? edit.source.split("\n").slice(0, first - 1).reduce((sum, line) => sum + line.length + 1, 0) : edit.start - 1;
+              if (current[edit.start - 1] !== "\n") return false;
+              useEditorStore.getState().updateContent(id, current.slice(0, edit.start - 1) + current.slice(edit.start));
+              setEdit({ ...edit, first, start, kind: previous?.dataset.liveKind ?? edit.kind, anchor: edit.start - 1 - start });
+              return true;
+            },
+            change: (value) => {
+              if (!edit) return;
+              useEditorStore.getState().updateContent(id, content.slice(0, edit.start) + value + content.slice(content.length - edit.tail));
+            },
+          }}>
+            <MarkdownPreview content={source} liveBlock={LiveBlock} />
+            {edit?.kind === "end" ? <LiveInput edit={edit} /> : (
+              <button type="button" className="markdown-live-end" onClick={openEnd} aria-label={source.trim() ? "Edit end of document" : "Write in Markdown"}>
+                {!source.trim() && "Write in Markdown…"}
+              </button>
+            )}
+          </InputContext.Provider>
+        </LiveContext.Provider>
+      </article>
     </div>
   );
 }

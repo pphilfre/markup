@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback, useId } from "react";
 import {
   Search,
   FileText,
@@ -54,11 +54,15 @@ import {
 import { cn } from "@/lib/utils";
 import { getTabWorkspaceId, useEditorStore, type ThemeMode } from "@/lib/store";
 import { REPLAY_TUTORIAL_EVENT } from "@/components/shell/first-run-dialog";
-import { isTaskVisible } from "@/lib/projects";
+import { isTaskVisible, titleWithoutExtension } from "@/lib/projects";
+import { getFolderPath, getWorkspaceFolders } from "@/lib/document-links";
+import { WORKSPACE_IMPORT_EVENT } from "@/lib/workspace-file-import";
 
 // Feature definitions for non-? queries
 interface Feature {
   label: string;
+  scope?: "Projects" | "Tasks";
+  suggested?: boolean;
   keywords: string[];
   icon: React.ReactNode;
   action: () => void;
@@ -82,19 +86,19 @@ function useFeatures(): Feature[] {
   const insertLinePrefix = useEditorStore((s) => s.insertLinePrefix);
   const insertSnippet = useEditorStore((s) => s.insertSnippet);
   const toggleView = useEditorStore((s) => s.toggleView);
-  const toggleTheme = useEditorStore((s) => s.toggleTheme);
   const setViewMode = useEditorStore((s) => s.setViewMode);
   const requestCreateTab = useEditorStore((s) => s.requestCreateTab);
   const closeTab = useEditorStore((s) => s.closeTab);
-  const createWhiteboard = useEditorStore((s) => s.createWhiteboard);
-  const createMindmap = useEditorStore((s) => s.createMindmap);
-  const createKanban = useEditorStore((s) => s.createKanban);
-  const createPdf = useEditorStore((s) => s.createPdf);
+  const createDocument = useEditorStore((s) => s.createProjectDocument);
   const createFolder = useEditorStore((s) => s.createFolder);
   const toggleFileTree = useEditorStore((s) => s.toggleFileTree);
   const zoomLevel = useEditorStore((s) => s.zoomLevel);
   const setZoomLevel = useEditorStore((s) => s.setZoomLevel);
   const activeTabId = useEditorStore((s) => s.activeTabId);
+  const activeNote = useEditorStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId)?.noteType === "note");
+  const mode = useEditorStore((s) => s.viewMode);
+  const showNoteCommands = activeNote && mode !== "graph";
+  const showFormatting = showNoteCommands && mode !== "preview";
   const theme = useEditorStore((s) => s.theme);
   const settings = useEditorStore((s) => s.settings);
   const updateSettings = useEditorStore((s) => s.updateSettings);
@@ -116,35 +120,10 @@ function useFeatures(): Feature[] {
       );
     };
 
-    const applyThemeMode = (mode: ThemeMode) => {
-      updateSettings({ themeMode: mode });
-      const lightModes: ThemeMode[] = [
-        "light",
-        "solarized-light",
-        "catppuccin-latte",
-        "gruvbox-light",
-        "everforest-light",
-        "uwu",
-      ];
-      const darkModes: ThemeMode[] = [
-        "dark",
-        "nord-dark",
-        "catppuccin-mocha",
-        "gruvbox-dark",
-        "tokyo-night",
-      ];
-      if (lightModes.includes(mode) && theme === "dark") toggleTheme();
-      if (darkModes.includes(mode) && theme === "light") toggleTheme();
-      if (mode === "system") {
-        const prefersDark = window.matchMedia(
-          "(prefers-color-scheme: dark)",
-        ).matches;
-        if (prefersDark && theme === "light") toggleTheme();
-        if (!prefersDark && theme === "dark") toggleTheme();
-      }
-    };
+    const applyThemeMode = (mode: ThemeMode) => updateSettings({ themeMode: mode });
+    const showExtensions = settings.showFileExtensions && !settings.hideMdExtensions;
 
-    return [
+    const formatting: Feature[] = [
       {
         label: "Bold",
         keywords: ["bold", "strong", "**"],
@@ -211,14 +190,16 @@ function useFeatures(): Feature[] {
         icon: <ImageIcon className="h-4 w-4" />,
         action: () => insertSnippet("![alt]($SEL)"),
       },
+    ];
+    const noteViews: Feature[] = [
       {
-        label: "Editor View",
+        label: "Source view",
         keywords: ["editor", "write", "edit"],
         icon: <PenLine className="h-4 w-4" />,
         action: () => setViewMode("editor"),
       },
       {
-        label: "Inline View",
+        label: "Live view",
         keywords: ["inline", "mixed", "live preview"],
         icon: <Layers className="h-4 w-4" />,
         action: () => setViewMode("inline"),
@@ -236,7 +217,19 @@ function useFeatures(): Feature[] {
         action: () => setViewMode("preview"),
       },
       {
+        label: "Cycle View Mode",
+        keywords: ["cycle", "toggle view", "next view"],
+        icon: <Columns2 className="h-4 w-4" />,
+        action: () => toggleView(),
+      },
+    ];
+
+    return [
+      ...(showFormatting ? formatting : []),
+      ...(showNoteCommands ? noteViews : []),
+      {
         label: "Graph View",
+        suggested: true,
         keywords: ["graph", "network", "links"],
         icon: <Network className="h-4 w-4" />,
         action: () => setViewMode("graph"),
@@ -268,12 +261,6 @@ function useFeatures(): Feature[] {
         action: () => useEditorStore.getState().createProjectDocument("pdf"),
       },
       {
-        label: "Cycle View Mode",
-        keywords: ["cycle", "toggle view", "next view"],
-        icon: <Columns2 className="h-4 w-4" />,
-        action: () => toggleView(),
-      },
-      {
         label:
           theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode",
         keywords: ["theme", "dark", "light", "mode", "toggle"],
@@ -283,10 +270,11 @@ function useFeatures(): Feature[] {
           ) : (
             <Moon className="h-4 w-4" />
           ),
-        action: toggleTheme,
+        action: () => applyThemeMode(theme === "dark" ? "light" : "dark"),
       },
       {
-        label: "New File",
+        label: "New note",
+        suggested: true,
         keywords: ["new", "file", "tab", "create"],
         icon: <Plus className="h-4 w-4" />,
         action: () => requestCreateTab(),
@@ -303,28 +291,29 @@ function useFeatures(): Feature[] {
         label: "New Whiteboard",
         keywords: ["whiteboard", "canvas", "draw"],
         icon: <PenTool className="h-4 w-4" />,
-        action: () => createWhiteboard(),
+        action: () => createDocument("whiteboard"),
       },
       {
         label: "New Mindmap",
         keywords: ["mindmap", "map", "nodes"],
         icon: <GitBranch className="h-4 w-4" />,
-        action: () => createMindmap(),
+        action: () => createDocument("mindmap"),
       },
       {
         label: "New Kanban",
         keywords: ["kanban", "board", "tasks"],
         icon: <KanbanSquare className="h-4 w-4" />,
-        action: () => createKanban(),
+        action: () => createDocument("kanban"),
       },
       {
         label: "New PDF",
         keywords: ["pdf", "document"],
         icon: <FileType className="h-4 w-4" />,
-        action: () => createPdf(),
+        action: () => createDocument("pdf"),
       },
       {
         label: "New Folder",
+        suggested: true,
         keywords: ["folder", "new folder", "create folder"],
         icon: <FolderPlus className="h-4 w-4" />,
         action: () => createFolder("New Folder"),
@@ -355,6 +344,7 @@ function useFeatures(): Feature[] {
       },
       {
         label: "Settings",
+        suggested: true,
         keywords: ["settings", "preferences", "config", "font", "size"],
         icon: <Settings className="h-4 w-4" />,
         action: () => document.dispatchEvent(new CustomEvent("open-settings")),
@@ -889,15 +879,6 @@ function useFeatures(): Feature[] {
           }),
       },
       {
-        label: settings.hideMdExtensions
-          ? "Show .md Extensions"
-          : "Hide .md Extensions",
-        keywords: ["extensions", "filename", "sidebar", "settings"],
-        icon: <FileText className="h-4 w-4" />,
-        action: () =>
-          updateSettings({ hideMdExtensions: !settings.hideMdExtensions }),
-      },
-      {
         label: settings.promptForTemplateOnNewFile
           ? "Disable New File Template Prompt"
           : "Enable New File Template Prompt",
@@ -909,13 +890,13 @@ function useFeatures(): Feature[] {
           }),
       },
       {
-        label: settings.showFileExtensions
+        label: showExtensions
           ? "Hide File Extensions"
           : "Show File Extensions",
         keywords: ["file extensions", "sidebar", "filenames", "settings"],
         icon: <FileText className="h-4 w-4" />,
         action: () =>
-          updateSettings({ showFileExtensions: !settings.showFileExtensions }),
+          updateSettings({ showFileExtensions: !showExtensions, hideMdExtensions: showExtensions }),
       },
       {
         label: "Theme Mode: Dark",
@@ -998,12 +979,10 @@ function useFeatures(): Feature[] {
       },
       {
         label: "Import Files",
+        suggested: true,
         keywords: ["data", "import", "files", "markdown", "pdf"],
         icon: <Upload className="h-4 w-4" />,
-        action: () => {
-          openSettingsSection("data");
-          document.dispatchEvent(new CustomEvent("settings-import-files"));
-        },
+        action: () => document.dispatchEvent(new CustomEvent(WORKSPACE_IMPORT_EVENT)),
       },
       {
         label: "Export Notes",
@@ -1093,13 +1072,9 @@ function useFeatures(): Feature[] {
     ];
   }, [
     wrapSelection,
-    toggleTheme,
     setViewMode,
     requestCreateTab,
-    createWhiteboard,
-    createMindmap,
-    createKanban,
-    createPdf,
+    createDocument,
     createFolder,
     closeTab,
     toggleFileTree,
@@ -1108,6 +1083,8 @@ function useFeatures(): Feature[] {
     zoomLevel,
     setZoomLevel,
     activeTabId,
+    showNoteCommands,
+    showFormatting,
     insertLinePrefix,
     insertSnippet,
     settings,
@@ -1154,9 +1131,12 @@ function searchText(
 export function SpotlightSearch() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [searchScope, setSearchScope] = useState<"all" | "text">("all");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const resultsId = useId();
 
   const tabs = useEditorStore((s) => s.tabs);
   const activeProfileId = useEditorStore((s) => s.activeProfileId);
@@ -1171,8 +1151,9 @@ export function SpotlightSearch() {
           (project) =>
             project.workspaceId === activeProfileId && !project.archivedAt,
         )
-        .map((project) => ({
+        .map<Feature>((project) => ({
           label: project.name,
+          scope: "Projects",
           keywords: ["project", project.description.toLowerCase()],
           icon: <FolderOpen className="h-4 w-4" />,
           action: () =>
@@ -1183,8 +1164,9 @@ export function SpotlightSearch() {
           (task) =>
             task.workspaceId === activeProfileId && isTaskVisible(task, data),
         )
-        .map((task) => ({
+        .map<Feature>((task) => ({
           label: task.title,
+          scope: "Tasks",
           keywords: [
             "task",
             task.description.toLowerCase(),
@@ -1200,80 +1182,65 @@ export function SpotlightSearch() {
   // Listen for custom event
   useEffect(() => {
     const handler = () => {
+      if (document.activeElement instanceof HTMLElement && !listRef.current?.isConnected) {
+        opener.current = document.activeElement;
+      }
       setOpen(true);
       setQuery("");
+      setSearchScope("all");
       setSelectedIndex(0);
     };
     document.addEventListener("open-spotlight", handler);
     return () => document.removeEventListener("open-spotlight", handler);
   }, []);
 
-  // Focus input when opened
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 0);
-    }
-  }, [open]);
-
-  // Close on escape
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-
-  const isTextSearch = query.startsWith("?");
-  const textQuery = (isTextSearch ? query.slice(1) : query).trim();
+  const hasTextShortcut = query.startsWith("?");
+  const isTextSearch = searchScope === "text" || hasTextShortcut;
+  const textQuery = (hasTextShortcut ? query.slice(1) : query).trim();
+  const normalizedQuery = textQuery.toLowerCase();
 
   const workspaceTabs = useMemo(
     () => tabs.filter((tab) => getTabWorkspaceId(tab) === activeProfileId),
     [tabs, activeProfileId],
   );
-  const workspaceFolderIds = useMemo(
-    () =>
-      new Set(
-        workspaceTabs
-          .map((tab) => tab.folderId)
-          .filter((folderId): folderId is string => Boolean(folderId)),
-      ),
-    [workspaceTabs],
-  );
-
   const textResults = useMemo(() => {
     if (!textQuery) return [];
-    return searchText(workspaceTabs, textQuery);
+    return searchText(workspaceTabs.filter((tab) => tab.noteType === "note"), textQuery);
   }, [textQuery, workspaceTabs]);
 
   // File matches: search by filename (shown in default mode when query is non-empty)
   const fileMatches = useMemo(() => {
     if (isTextSearch) return [];
-    const q = query.toLowerCase().trim();
-    if (!q) return [];
-    return workspaceTabs.filter((t) =>
-      `${t.title} ${t.tags.join(" ")}`.toLowerCase().includes(q),
-    );
-  }, [query, isTextSearch, workspaceTabs]);
+    if (!normalizedQuery) return workspaceTabs
+      .filter((tab) => data.documents[tab.id]?.lastOpenedAt)
+      .sort((a, b) => (data.documents[b.id]?.lastOpenedAt ?? 0) - (data.documents[a.id]?.lastOpenedAt ?? 0))
+      .slice(0, 4);
+    const rank = (tab: (typeof workspaceTabs)[number]) => {
+      const title = tab.title.toLowerCase();
+      if (title === normalizedQuery || titleWithoutExtension(title) === normalizedQuery) return 0;
+      if (title.startsWith(normalizedQuery)) return 1;
+      if (title.includes(normalizedQuery)) return 2;
+      return tab.tags.some((tag) => tag.toLowerCase().includes(normalizedQuery)) ? 3 : -1;
+    };
+    return workspaceTabs.map((tab) => ({ tab, rank: rank(tab) }))
+      .filter((entry) => entry.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.tab.title.localeCompare(b.tab.title))
+      .map(({ tab }) => tab);
+  }, [normalizedQuery, isTextSearch, workspaceTabs, data.documents]);
 
   // Folder matches: search by folder name
   const folderMatches = useMemo(() => {
     if (isTextSearch) return [];
     const q = query.toLowerCase().trim();
     if (!q) return [];
-    return folders.filter(
-      (f) => workspaceFolderIds.has(f.id) && f.name.toLowerCase().includes(q),
-    );
-  }, [query, isTextSearch, folders, workspaceFolderIds]);
+    return getWorkspaceFolders(folders, data.projects, activeProfileId)
+      .filter((folder) => folder.name.toLowerCase().includes(q));
+  }, [query, isTextSearch, folders, data.projects, activeProfileId]);
 
   const filteredFeatures = useMemo(() => {
     if (isTextSearch) return [];
     const q = query.toLowerCase().trim();
-    if (!q) return features;
+    if (!q) return features.filter((feature) => feature.suggested).slice(0, 4);
     return [...workspaceFeatures, ...features].filter(
       (f) =>
         f.label.toLowerCase().includes(q) ||
@@ -1281,7 +1248,6 @@ export function SpotlightSearch() {
     );
   }, [query, isTextSearch, features, workspaceFeatures]);
 
-  // Combined items: files first, then folders, then features
   type ResultItem =
     | { kind: "file"; tab: (typeof tabs)[0] }
     | { kind: "folder"; folder: (typeof folders)[0] }
@@ -1294,11 +1260,13 @@ export function SpotlightSearch() {
     }
     return [
       ...fileMatches.map((tab) => ({ kind: "file" as const, tab })),
-      ...textResults
-        .slice(0, 12)
-        .map((match) => ({ kind: "text" as const, match })),
       ...folderMatches.map((folder) => ({ kind: "folder" as const, folder })),
-      ...filteredFeatures.map((feature) => ({
+      ...filteredFeatures.filter((feature) => feature.scope).map((feature) => ({
+        kind: "feature" as const,
+        feature,
+      })),
+      ...textResults.slice(0, 12).map((match) => ({ kind: "text" as const, match })),
+      ...filteredFeatures.filter((feature) => !feature.scope).map((feature) => ({
         kind: "feature" as const,
         feature,
       })),
@@ -1306,41 +1274,50 @@ export function SpotlightSearch() {
   }, [isTextSearch, textResults, fileMatches, folderMatches, filteredFeatures]);
 
   const totalItems = allItems.length;
-
-  // Reset selection on filter change
-  useEffect(() => {
-    queueMicrotask(() => setSelectedIndex(0));
-  }, [query]);
+  const activeIndex = Math.min(selectedIndex, Math.max(0, totalItems - 1));
+  const groups: { label: string; items: { item: ResultItem; index: number }[] }[] = [];
+  allItems.forEach((item, index) => {
+    const label = item.kind === "file" ? (textQuery ? "Files" : "Recent files")
+      : item.kind === "folder" ? "Folders"
+      : item.kind === "text" ? "Note text"
+      : item.feature.scope ?? "Commands";
+    const group = groups.at(-1);
+    if (group?.label === label) group.items.push({ item, index });
+    else groups.push({ label, items: [{ item, index }] });
+  });
 
   // Scroll active item into view
   useEffect(() => {
     if (!listRef.current) return;
     const active = listRef.current.querySelector("[data-active='true']");
     active?.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex]);
+  }, [query, activeIndex]);
 
   const execute = useCallback(
     (index: number) => {
       const item = allItems[index];
-      if (!item) {
-        setOpen(false);
-        return;
-      }
+      if (!item) return;
+      opener.current = null;
 
       switch (item.kind) {
         case "text": {
-          switchTab(item.match.tabId);
-          useEditorStore.getState().setViewMode("editor");
           const match = item.match;
+          const previous = useEditorStore.getState();
+          const oldView = previous.activeTabId !== match.tabId ? previous.editorView : null;
+          switchTab(match.tabId);
+          useEditorStore.getState().setViewMode("editor");
           const tryScroll = (attempts: number) => {
-            const view = useEditorStore.getState().editorView;
-            if (view && view.state.doc.lines >= match.lineNumber) {
+            const { activeTabId, editorView: view } = useEditorStore.getState();
+            if (activeTabId !== match.tabId) return;
+            if (view && view !== oldView && view.dom.isConnected) {
               const line = view.state.doc.line(
                 Math.min(match.lineNumber, view.state.doc.lines),
               );
+              const anchor = Math.min(line.to, line.from + Math.max(0, match.matchIndex));
               view.dispatch({
                 selection: {
-                  anchor: line.from + Math.max(0, match.matchIndex),
+                  anchor,
+                  head: Math.min(line.to, anchor + textQuery.length),
                 },
                 scrollIntoView: true,
               });
@@ -1356,10 +1333,7 @@ export function SpotlightSearch() {
           switchTab(item.tab.id);
           break;
         case "folder":
-          useEditorStore.getState().navigate("files");
-          useEditorStore.setState((s) => ({
-            navigation: { ...s.navigation, folderId: item.folder.id },
-          }));
+          useEditorStore.getState().navigate("files", null, item.folder.id);
           break;
         case "feature":
           item.feature.action();
@@ -1367,21 +1341,22 @@ export function SpotlightSearch() {
       }
       setOpen(false);
     },
-    [allItems, switchTab],
+    [allItems, switchTab, textQuery.length],
   );
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIndex((i) => (i + 1) % Math.max(1, totalItems));
+      setSelectedIndex((activeIndex + 1) % Math.max(1, totalItems));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelectedIndex(
-        (i) => (i - 1 + Math.max(1, totalItems)) % Math.max(1, totalItems),
+        (activeIndex - 1 + Math.max(1, totalItems)) % Math.max(1, totalItems),
       );
     } else if (e.key === "Enter") {
       e.preventDefault();
-      execute(selectedIndex);
+      execute(activeIndex);
     }
   };
 
@@ -1392,6 +1367,15 @@ export function SpotlightSearch() {
       <DialogContent
         className="workbench-search-dialog"
         showCloseButton={false}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          inputRef.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener.current?.isConnected) opener.current.focus();
+          opener.current = null;
+        }}
       >
         <DialogTitle className="sr-only">Search workspace</DialogTitle>
         <DialogDescription className="sr-only">
@@ -1399,16 +1383,21 @@ export function SpotlightSearch() {
           keys to choose a result.
         </DialogDescription>
         {/* Input */}
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+        <div className="flex min-h-12 items-center gap-2.5 border-b border-border px-4">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
             aria-label="Search query"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={allItems.length > 0}
+            aria-controls={resultsId}
+            aria-activedescendant={allItems[activeIndex] ? `${resultsId}-${activeIndex}` : undefined}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setSelectedIndex(0); }}
             onKeyDown={onKeyDown}
-            placeholder="Search files, content, and commands…"
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
+            placeholder={isTextSearch ? "Search inside notes…" : "Search this workspace…"}
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
           <button
             onClick={() => setOpen(false)}
@@ -1416,49 +1405,73 @@ export function SpotlightSearch() {
           >
             Cancel
           </button>
-          <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-            ESC
+          <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            Esc
           </kbd>
+        </div>
+        <div className="spotlight-scope" role="group" aria-label="Search scope">
+          {(["all", "text"] as const).map((scope) => (
+            <button key={scope} type="button" aria-pressed={isTextSearch === (scope === "text")} onClick={() => {
+              setSearchScope(scope);
+              if (hasTextShortcut) setQuery(query.slice(1));
+              setSelectedIndex(0);
+              inputRef.current?.focus();
+            }}>{scope === "all" ? "All results" : "Note text"}</button>
+          ))}
         </div>
 
         {/* Results list */}
+        {allItems.length === 0 && (
+            <p role="status" className="px-3 py-6 text-center text-xs text-muted-foreground">
+              {!textQuery ? "Type to search inside Markdown notes."
+                : isTextSearch ? "No matching text in this workspace." : "No results in this workspace."}
+            </p>
+        )}
         <div
           ref={listRef}
+          id={resultsId}
+          role="listbox"
+          aria-label="Search results"
+          hidden={allItems.length === 0}
           className="spotlight-results max-h-[min(60dvh,480px)] overflow-y-auto p-1"
         >
-          {allItems.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-              {isTextSearch && !textQuery
-                ? "Type after ? to search text in all files"
-                : "No results found"}
-            </p>
-          ) : (
-            allItems.map((item, i) => {
-              const isActive = i === selectedIndex;
+            {groups.map((group) => (
+              <div key={group.label} role="group" aria-label={group.label} className="spotlight-result-group">
+                <div className="spotlight-result-label" aria-hidden="true">{group.label}</div>
+                {group.items.map(({ item, index: i }) => {
+              const isActive = i === activeIndex;
+              const optionProps = {
+                id: `${resultsId}-${i}`,
+                role: "option",
+                tabIndex: -1,
+                "aria-selected": isActive,
+                "data-active": isActive,
+                onPointerMove: (event: React.PointerEvent<HTMLButtonElement>) => {
+                  if (event.pointerType === "mouse") setSelectedIndex(i);
+                },
+                onClick: () => execute(i),
+              };
               const cls = cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
+                "flex min-h-9 w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-sm transition-colors",
                 isActive
                   ? "bg-accent text-accent-foreground"
-                  : "text-foreground hover:bg-muted",
+                  : "text-foreground",
               );
 
               switch (item.kind) {
                 case "file": {
-                  const folder = folders.find(
-                    (f) => f.id === item.tab.folderId,
-                  );
+                  const location = getFolderPath(item.tab.folderId, folders);
                   return (
                     <button
                       key={`file-${item.tab.id}`}
-                      data-active={isActive}
-                      onClick={() => execute(i)}
+                      {...optionProps}
                       className={cls}
                     >
                       <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate">{item.tab.title}</span>
-                      {folder && (
-                        <span className="ml-auto text-[10px] text-muted-foreground/60 truncate max-w-[80px]">
-                          {folder.name}
+                      {location && (
+                        <span className="spotlight-location" title={location}>
+                          {location}
                         </span>
                       )}
                     </button>
@@ -1468,8 +1481,7 @@ export function SpotlightSearch() {
                   return (
                     <button
                       key={`folder-${item.folder.id}`}
-                      data-active={isActive}
-                      onClick={() => execute(i)}
+                      {...optionProps}
                       className={cls}
                     >
                       <FolderOpen
@@ -1477,17 +1489,16 @@ export function SpotlightSearch() {
                         style={{ color: item.folder.color }}
                       />
                       <span className="truncate">{item.folder.name}</span>
-                      <span className="ml-auto text-[10px] text-muted-foreground/60">
-                        folder
+                      <span className="spotlight-location">
+                        {getFolderPath(item.folder.parentId, folders) || "Folder"}
                       </span>
                     </button>
                   );
                 case "feature":
                   return (
                     <button
-                      key={`feat-${item.feature.label}`}
-                      data-active={isActive}
-                      onClick={() => execute(i)}
+                      key={`feat-${item.feature.label}-${i}`}
+                      {...optionProps}
                       className={cls}
                     >
                       <span className="text-muted-foreground">
@@ -1496,12 +1507,15 @@ export function SpotlightSearch() {
                       <span>{item.feature.label}</span>
                     </button>
                   );
-                case "text":
+                case "text": {
+                  const { lineContent, matchIndex } = item.match;
+                  const end = matchIndex + textQuery.length;
+                  const left = Math.max(0, matchIndex - 26);
+                  const right = Math.min(lineContent.length, end + 55);
                   return (
                     <button
                       key={`text-${item.match.tabId}-${item.match.lineNumber}-${i}`}
-                      data-active={isActive}
-                      onClick={() => execute(i)}
+                      {...optionProps}
                       className={cn(cls, "items-start")}
                     >
                       <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -1510,29 +1524,32 @@ export function SpotlightSearch() {
                           <span className="text-xs font-medium truncate">
                             {item.match.tabTitle}
                           </span>
-                          <span className="text-[10px] text-muted-foreground">
-                            :{item.match.lineNumber}
+                          <span className="text-xs text-muted-foreground">
+                            Line {item.match.lineNumber}
                           </span>
                         </div>
                         <p className="text-xs text-muted-foreground truncate mt-0.5">
-                          {item.match.lineContent.trim()}
+                          {left > 0 && "…"}{lineContent.slice(left, matchIndex)}
+                          <mark className="spotlight-match">{lineContent.slice(matchIndex, end)}</mark>
+                          {lineContent.slice(end, right)}{right < lineContent.length && "…"}
                         </p>
                       </div>
                     </button>
                   );
+                }
               }
-            })
-          )}
+                })}
+              </div>
+            ))}
         </div>
 
         {/* Footer hint */}
-        <div className="flex items-center justify-between border-t border-border px-3 py-1.5">
-          <span className="text-[10px] text-muted-foreground">
-            {isTextSearch
-              ? "Text search across all files"
-              : "Files, text, tasks & commands"}
+        <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2">
+          <span className="text-xs text-muted-foreground">
+            {textQuery ? `${totalItems} ${totalItems === 1 ? "result" : "results"}`
+              : isTextSearch ? "Markdown notes" : "Current workspace"}
           </span>
-          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+          <div className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
             <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono">
               ↑↓
             </kbd>

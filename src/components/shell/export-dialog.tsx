@@ -1,34 +1,21 @@
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
+import { useState, useMemo } from "react";
+import DOMPurify from "dompurify";
 import { getTabWorkspaceId, useEditorStore } from "@/lib/store";
 import { isTauri } from "@/lib/tauri";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import {
-  FileOutput,
-  FileText,
-  FileJson,
-  FileCode,
-  FileDown,
-  Download,
-  Printer,
-} from "lucide-react";
 
 type ExportFormat = "md" | "json" | "html" | "pdf";
 type ExportScope = "current" | "all";
@@ -37,8 +24,8 @@ type PdfOrientation = "portrait" | "landscape";
 interface ExportOptions {
   format: ExportFormat;
   scope: ExportScope;
-  fontSize: number;
-  scale: number;
+  fontSize: string;
+  scale: string;
   pdfOrientation: PdfOrientation;
   includeMetadata: boolean;
   customFilename: string;
@@ -73,7 +60,14 @@ function generateHtml(
   fontSize: number,
   pdfOrientation: PdfOrientation = "portrait"
 ): string {
-  const escapedTitle = title.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const escapedTitle = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // The same fragment feeds downloaded HTML and the in-app print frame.
+  const article = DOMPurify.sanitize(markdownToRichHtml(content), {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ["style", "form"],
+    FORBID_ATTR: ["style"],
+    ALLOW_DATA_ATTR: false,
+  });
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -162,7 +156,7 @@ function generateHtml(
   </style>
 </head>
 <body>
-  <article>${markdownToRichHtml(content)}</article>
+  <article>${article}</article>
   <script>
     document.addEventListener('DOMContentLoaded', function() {
       document.querySelectorAll('pre code').forEach(function(el) {
@@ -185,12 +179,12 @@ const ADMONITION_META: Record<string, { icon: string; label: string }> = {
 /** Convert markdown to rich HTML supporting admonitions, footnotes, tables, task lists */
 function markdownToRichHtml(md: string): string {
   // Collect footnote definitions
-  const footnotes: Record<string, string> = {};
+  const footnotes = new Map<string, string>();
   const fnOrder: string[] = [];
 
   // Extract footnote definitions [^id]: text
   const processed = md.replace(/^\[\^([^\]]+)\]:\s*(.+)$/gm, (_m, id, text) => {
-    footnotes[id] = text;
+    footnotes.set(id, text);
     return "";
   });
 
@@ -288,7 +282,7 @@ function markdownToRichHtml(md: string): string {
   // Append footnotes section
   if (fnOrder.length > 0) {
     const fnItems = fnOrder.map((id) => {
-      const text = footnotes[id] ?? "";
+      const text = footnotes.get(id) ?? "";
       return `<li id="fn-${id}">${text} <a href="#fnref-${id}">↩</a></li>`;
     }).join("\n");
     html += `\n<div class="footnotes"><h4>Footnotes</h4><ol>${fnItems}</ol></div>`;
@@ -345,292 +339,232 @@ function printContent(
   }, 800);
 }
 
-/** Export the current document or active workspace with format-specific options. */
+const exportFormatNames: Record<ExportFormat, string> = {
+  md: "Markdown",
+  json: "JSON",
+  html: "HTML",
+  pdf: "PDF",
+};
+
+const originalExtensions = { whiteboard: ".canvas", mindmap: ".mindmap", kanban: ".kanban" };
+
+function safeFilename(name: string) {
+  return name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/[. ]+$/, "") || "Untitled";
+}
+
+async function saveExport(blob: Blob, filename: string) {
+  if (isTauri()) {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    const filePath = await save({
+      defaultPath: filename,
+      filters: [{ name: "Files", extensions: [filename.split(".").pop() || "*"] }],
+    });
+    if (!filePath) return false;
+    await writeFile(filePath, new Uint8Array(await blob.arrayBuffer()));
+    return true;
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+/** Export notes as documents or download an editable copy of a board. */
 export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
   const allTabs = useEditorStore((s) => s.tabs);
   const workspaceId = useEditorStore((s) => s.activeProfileId);
   const tabs = useMemo(() => allTabs.filter((tab) => getTabWorkspaceId(tab) === workspaceId), [allTabs, workspaceId]);
   const activeTabId = useEditorStore((s) => s.activeTabId);
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const notes = tabs.filter((tab) => tab.noteType === "note");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<ExportOptions>({
     format: "md",
     scope: "current",
-    fontSize: 14,
-    scale: 1,
+    fontSize: "14",
+    scale: "100",
     pdfOrientation: "portrait",
     includeMetadata: false,
     customFilename: "",
   });
 
-  const update = useCallback(
-    (partial: Partial<ExportOptions>) => setOptions((prev) => ({ ...prev, ...partial })),
-    []
-  );
-
-  const targetTabs = useMemo(
-    () => (options.scope === "current" && activeTab ? [activeTab] : tabs),
-    [options.scope, activeTab, tabs]
-  );
-
-  // Derive the effective filename for single-file exports
-  const effectiveFilename = useMemo(() => {
-    if (targetTabs.length !== 1) return "";
-    const base = options.customFilename.trim()
-      ? options.customFilename.trim().replace(/\.(md|json|html|pdf|canvas|mindmap)$/, "")
-      : stripNoteExt(targetTabs[0].title);
-    return base + FORMAT_EXT[options.format];
-  }, [targetTabs, options.customFilename, options.format]);
-
-  const handleExport = useCallback(async () => {
-    if (targetTabs.length === 0) return;
-
-    const saveFile = async (content: string, filename: string, mimeType: string) => {
-      if (isTauri()) {
-        try {
-          const { save } = await import("@tauri-apps/plugin-dialog");
-          const { writeTextFile } = await import("@tauri-apps/plugin-fs");
-          const filePath = await save({
-            defaultPath: filename,
-            filters: [{ name: "Files", extensions: [filename.split(".").pop() || "*"] }],
-          });
-          if (filePath) await writeTextFile(filePath, content);
-          return;
-        } catch { /* fall through */ }
-      }
-      const blob = new Blob([content], { type: mimeType });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = filename; a.click();
-      URL.revokeObjectURL(url);
-    };
-
-    const saveBlobFile = async (blob: Blob, filename: string) => {
-      if (isTauri()) {
-        try {
-          const { save } = await import("@tauri-apps/plugin-dialog");
-          const { writeFile } = await import("@tauri-apps/plugin-fs");
-          const filePath = await save({
-            defaultPath: filename,
-            filters: [{ name: "Files", extensions: [filename.split(".").pop() || "*"] }],
-          });
-          if (filePath) {
-            const buffer = await blob.arrayBuffer();
-            await writeFile(filePath, new Uint8Array(buffer));
-          }
-          return;
-        } catch { /* fall through */ }
-      }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = filename; a.click();
-      URL.revokeObjectURL(url);
-    };
-
-    if (targetTabs.length === 1) {
-      const tab = targetTabs[0];
-      const filename = effectiveFilename;
-
-      switch (options.format) {
-        case "md":
-          await saveFile(tab.content, filename, "text/markdown");
-          break;
-        case "json":
-          await saveFile(
-            generateJson(tab.title, tab.content, options.includeMetadata, tab.tags, tab.folderId),
-            filename, "application/json"
-          );
-          break;
-        case "html":
-          await saveFile(generateHtml(tab.title, tab.content, options.fontSize), filename, "text/html");
-          break;
-        case "pdf": {
-          printContent(tab.title, tab.content, options.fontSize, options.scale, options.pdfOrientation);
-          onOpenChange(false);
-          return;
-        }
-      }
-    } else {
-      const JSZip = (await import("jszip")).default;
-      const zip = new JSZip();
-
-      for (const tab of targetTabs) {
-        const base = stripNoteExt(tab.title);
-        switch (options.format) {
-          case "md":
-            zip.file(base + ".md", tab.content);
-            break;
-          case "json":
-            zip.file(base + ".json", generateJson(tab.title, tab.content, options.includeMetadata, tab.tags, tab.folderId));
-            break;
-          case "html":
-            zip.file(base + ".html", generateHtml(tab.title, tab.content, options.fontSize));
-            break;
-          case "pdf":
-            zip.file(base + ".html", generateHtml(tab.title, tab.content, options.fontSize, options.pdfOrientation));
-            break;
-        }
-      }
-
-      const blob = await zip.generateAsync({ type: "blob" });
-      await saveBlobFile(blob, `markup-export-${options.format}.zip`);
-    }
-
-    onOpenChange(false);
-  }, [targetTabs, options, effectiveFilename, onOpenChange]);
-
-  const handlePrint = useCallback(() => {
-    if (!activeTab || activeTab.noteType !== "note") return;
-    printContent(activeTab.title, activeTab.content, options.fontSize, options.scale, options.pdfOrientation);
-    onOpenChange(false);
-  }, [activeTab, options.fontSize, options.scale, options.pdfOrientation, onOpenChange]);
-
-  const formatIcon = {
-    md: <FileText className="h-3.5 w-3.5" />,
-    json: <FileJson className="h-3.5 w-3.5" />,
-    html: <FileCode className="h-3.5 w-3.5" />,
-    pdf: <FileDown className="h-3.5 w-3.5" />,
+  const update = (partial: Partial<ExportOptions>) => {
+    setOptions((previous) => ({ ...previous, ...partial }));
+    setError("");
   };
 
-  const canPrint = activeTab?.noteType === "note" && options.scope === "current";
+  const scope = activeTab ? options.scope : "all";
+  const targets = scope === "current" && activeTab ? [activeTab] : notes;
+  const first = targets[0];
+  const originalType = scope === "current" && activeTab && activeTab.noteType !== "note" && activeTab.noteType !== "pdf"
+    ? activeTab.noteType : null;
+  const usePdfEditor = scope === "current" && activeTab?.noteType === "pdf";
+  const bulk = targets.length > 1;
+  const print = !originalType && options.format === "pdf" && !bulk;
+  const extension = originalType ? originalExtensions[originalType] : FORMAT_EXT[options.format];
+  const outputType = options.format === "pdf" && bulk ? "html" : options.format;
+  const fontSize = Math.max(8, Math.min(32, Number(options.fontSize) || 14));
+  const scale = Math.max(50, Math.min(200, Number(options.scale) || 100)) / 100;
+
+  const handleExport = async () => {
+    if (!first || busy || usePdfEditor) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (print) {
+        printContent(first.title, first.content, fontSize, scale, options.pdfOrientation);
+        onOpenChange(false);
+        return;
+      }
+
+      const render = (tab: typeof first) => {
+        if (outputType === "json") return generateJson(tab.title, tab.content, options.includeMetadata, tab.tags, tab.folderId);
+        if (outputType === "html") return generateHtml(tab.title, tab.content, fontSize, options.format === "pdf" ? options.pdfOrientation : undefined);
+        return tab.content;
+      };
+
+      if (bulk) {
+        const JSZip = (await import("jszip")).default;
+        const zip = new JSZip();
+        const names = new Set<string>();
+        for (const tab of targets) {
+          const base = safeFilename(stripNoteExt(tab.title));
+          let name = base + FORMAT_EXT[outputType];
+          for (let suffix = 2; names.has(name.toLowerCase()); suffix++) {
+            name = base + " (" + suffix + ")" + FORMAT_EXT[outputType];
+          }
+          names.add(name.toLowerCase());
+          zip.file(name, render(tab));
+        }
+        const blob = await zip.generateAsync({ type: "blob" });
+        if (await saveExport(blob, "markup-notes-" + (options.format === "pdf" ? "print" : outputType) + ".zip")) onOpenChange(false);
+      } else {
+        const base = options.customFilename.trim().replace(/\.(md|json|html|pdf|canvas|mindmap|kanban)$/i, "");
+        const content = originalType ? first.content : render(first);
+        const mime = originalType || outputType === "json" ? "application/json" : outputType === "html" ? "text/html" : "text/markdown";
+        const blob = new Blob([content], { type: mime });
+        if (await saveExport(blob, safeFilename(base || stripNoteExt(first.title)) + extension)) onOpenChange(false);
+      }
+    } catch {
+      setError("The export couldn’t be saved. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const close = () => {
+    if (busy) return;
+    setError("");
+    onOpenChange(false);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
+      <DialogContent className="workflow-dialog" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FileOutput className="h-5 w-5" />
-            Export Notes
-          </DialogTitle>
+          <DialogTitle>Export</DialogTitle>
+          <DialogDescription className="truncate" title={activeTab?.title}>
+            {scope === "current" && activeTab ? activeTab.title : "Markdown notes in this workspace"}
+          </DialogDescription>
         </DialogHeader>
-
-        <div className="space-y-4 py-2">
-          {/* Scope */}
-          <div className="space-y-2">
-            <Label className="text-xs font-medium text-muted-foreground">Scope</Label>
-            <Select value={options.scope} onValueChange={(v: string) => update({ scope: v as ExportScope })}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="current">
-                  Current note{activeTab ? ` — ${stripNoteExt(activeTab.title)}` : ""}
-                </SelectItem>
-                <SelectItem value="all">All notes ({tabs.length} files)</SelectItem>
-              </SelectContent>
-            </Select>
+        <form id="export-form" className="workflow-dialog-body popup-form" noValidate onSubmit={(event) => {
+          event.preventDefault();
+          void handleExport();
+        }}>
+          <div className="popup-field">
+            <Label htmlFor="export-scope">Files</Label>
+            <select id="export-scope" value={scope} onChange={(event) => update({
+              scope: event.currentTarget.value as ExportScope, customFilename: "",
+            })} className="popup-native-select" disabled={busy}>
+              {activeTab && <option value="current">This document</option>}
+              <option value="all">All Markdown notes ({notes.length})</option>
+            </select>
           </div>
-
-          {/* Format */}
-          <div className="space-y-2">
-            <Label className="text-xs font-medium text-muted-foreground">Format</Label>
-            <div className="grid grid-cols-4 gap-2">
-              {(["md", "json", "html", "pdf"] as ExportFormat[]).map((fmt) => (
-                <button
-                  key={fmt}
-                  onClick={() => update({ format: fmt })}
-                  className={`flex flex-col items-center gap-1 rounded-lg border p-3 text-xs transition-colors ${
-                    options.format === fmt
-                      ? "border-primary bg-primary/5 text-primary"
-                      : "border-border hover:bg-muted"
-                  }`}
-                >
-                  {formatIcon[fmt]}
-                  <span className="font-medium uppercase">{fmt}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Custom filename (single file only) */}
-          {options.scope === "current" && (
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-muted-foreground">Filename</Label>
-              <div className="flex items-center gap-1.5">
-                <Input
-                  value={options.customFilename}
-                  onChange={(e) => update({ customFilename: e.target.value })}
-                  placeholder={activeTab ? stripNoteExt(activeTab.title) : "filename"}
-                  className="h-8 text-xs flex-1"
-                />
-                <span className="text-xs text-muted-foreground shrink-0">{FORMAT_EXT[options.format]}</span>
-              </div>
-            </div>
-          )}
-
-          {/* Format-specific options */}
-          {(options.format === "html" || options.format === "pdf") && (
-            <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">Font Size (px)</Label>
-                <Input
-                  type="number"
-                  value={options.fontSize}
-                  onChange={(e) => update({ fontSize: Math.max(8, Math.min(32, Number(e.target.value))) })}
-                  className="h-7 w-20 text-xs"
-                  min={8} max={32}
-                />
-              </div>
-              {options.format === "pdf" && (
-                <>
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs">Orientation</Label>
-                    <div className="w-32">
-                      <Select
-                        value={options.pdfOrientation}
-                        onValueChange={(v: string) => update({ pdfOrientation: v as PdfOrientation })}
-                      >
-                        <SelectTrigger className="h-7 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="portrait">Portrait</SelectItem>
-                          <SelectItem value="landscape">Landscape</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs">Scale</Label>
-                    <Input
-                      type="number"
-                      value={options.scale}
-                      onChange={(e) => update({ scale: Math.max(0.5, Math.min(2, Number(e.target.value))) })}
-                      className="h-7 w-20 text-xs"
-                      min={0.5} max={2} step={0.1}
-                    />
-                  </div>
-                </>
+          {usePdfEditor ? (
+            <p className="popup-note">Use <strong>Export PDF</strong> in the PDF toolbar to save the file with its annotations.</p>
+          ) : (
+            <>
+              {!originalType && (
+                <div className="popup-field">
+                  <Label htmlFor="export-format">Format</Label>
+                  <select id="export-format" value={options.format} onChange={(event) => update({
+                    format: event.currentTarget.value as ExportFormat,
+                  })} className="popup-native-select" disabled={busy}>
+                    {(Object.keys(exportFormatNames) as ExportFormat[]).map((format) => (
+                      <option value={format} key={format}>
+                        {format === "pdf" && bulk ? "Print-ready HTML" : exportFormatNames[format]}
+                      </option>
+                    ))}
+                  </select>
+                  {bulk && <p className="popup-note">
+                    {options.format === "pdf" ? "Downloads a ZIP of pages you can print individually." : "Downloads all files in one ZIP."}
+                  </p>}
+                  {print && first && <p className="popup-note">Choose Save as PDF in the print dialog.</p>}
+                </div>
               )}
-            </div>
+              {targets.length === 1 && !print && (
+                <div className="popup-field">
+                  <Label htmlFor="export-filename">File name</Label>
+                  <div className="popup-file-name">
+                    <Input id="export-filename" placeholder={stripNoteExt(first.title)}
+                      value={options.customFilename} onChange={(event) => update({ customFilename: event.currentTarget.value })}
+                      disabled={busy} />
+                    <span>{extension}</span>
+                  </div>
+                </div>
+              )}
+              {!originalType && (options.format === "pdf" || options.format === "html") && (
+                <details className="popup-options">
+                  <summary>{options.format === "pdf" ? "Page settings" : "Appearance"}</summary>
+                  <div className="popup-options-grid">
+                    <div className="popup-field">
+                      <Label htmlFor="export-font-size">Font size (px)</Label>
+                      <Input id="export-font-size" type="number" min={8} max={32} value={options.fontSize} disabled={busy}
+                        onChange={(event) => update({ fontSize: event.currentTarget.value })} />
+                    </div>
+                    {options.format === "pdf" && (
+                      <div className="popup-field">
+                        <Label htmlFor="export-orientation">Orientation</Label>
+                        <select id="export-orientation" value={options.pdfOrientation} className="popup-native-select" disabled={busy}
+                          onChange={(event) => update({ pdfOrientation: event.currentTarget.value as PdfOrientation })}>
+                          <option value="portrait">Portrait</option>
+                          <option value="landscape">Landscape</option>
+                        </select>
+                      </div>
+                    )}
+                    {print && (
+                      <div className="popup-field">
+                        <Label htmlFor="export-scale">Scale (%)</Label>
+                        <Input id="export-scale" type="number" min={50} max={200} value={options.scale} disabled={busy}
+                          onChange={(event) => update({ scale: event.currentTarget.value })} />
+                      </div>
+                    )}
+                  </div>
+                </details>
+              )}
+              {!originalType && options.format === "json" && (
+                <div className="popup-switch-row">
+                  <Label htmlFor="export-metadata">Include tags and folder</Label>
+                  <Switch id="export-metadata" checked={options.includeMetadata}
+                    onCheckedChange={(includeMetadata) => update({ includeMetadata })} disabled={busy} />
+                </div>
+              )}
+            </>
           )}
-
-          {options.format === "json" && (
-            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-3">
-              <Label className="text-xs">Include metadata (tags, folder)</Label>
-              <Switch checked={options.includeMetadata} onCheckedChange={(v) => update({ includeMetadata: v })} />
-            </div>
-          )}
-        </div>
-
-        {/* Actions */}
-        <div className="flex items-center gap-2 pt-2">
-          {canPrint && (
-            <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5">
-              <Printer className="h-3.5 w-3.5" />
-              Print
-            </Button>
-          )}
-          <div className="flex-1" />
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button
-            size="sm"
-            onClick={handleExport}
-            disabled={targetTabs.length === 0}
-            className="gap-1.5"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export {targetTabs.length} {targetTabs.length === 1 ? "file" : "files"}
-          </Button>
-        </div>
+          {!first && <p className="popup-note">This workspace has no Markdown notes to export.</p>}
+          {error && <p className="popup-error" role="alert">{error}</p>}
+        </form>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={close} disabled={busy}>{usePdfEditor ? "Done" : "Cancel"}</Button>
+          {!usePdfEditor && <Button type="submit" form="export-form" disabled={!first || busy}>
+            {busy ? "Preparing…" : print ? "Open print dialog" : bulk ? "Download ZIP" : "Export file"}
+          </Button>}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

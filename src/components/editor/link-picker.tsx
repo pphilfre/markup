@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { FileText, Link2, PenTool, GitBranch, KanbanSquare, FileType } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { FileText, PenTool, GitBranch, KanbanSquare, FileType } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
 import { getTabWorkspaceId, useEditorStore, type Tab } from "@/lib/store";
 
 const OPEN_LINK_PICKER_EVENT = "open-link-picker";
@@ -31,8 +29,8 @@ function getDisplayTitle(title: string): string {
 
 function getTypeLabel(noteType: Tab["noteType"]): string {
   if (noteType === "whiteboard") return "Whiteboard";
-  if (noteType === "mindmap") return "Mindmap";
-  if (noteType === "kanban") return "Kanban";
+  if (noteType === "mindmap") return "Mind map";
+  if (noteType === "kanban") return "Board";
   if (noteType === "pdf") return "PDF";
   return "Note";
 }
@@ -52,6 +50,8 @@ export function LinkPicker() {
   const [dialogTitle, setDialogTitle] = useState(DEFAULT_TITLE);
   const [dialogDescription, setDialogDescription] = useState(DEFAULT_DESCRIPTION);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsId = useId();
+  const [currentIndex, setCurrentIndex] = useState(0);
 
   const tabs = useEditorStore((s) => s.tabs);
   const activeProfileId = useEditorStore((s) => s.activeProfileId);
@@ -62,6 +62,7 @@ export function LinkPicker() {
       const detail = (event as CustomEvent<LinkPickerRequest>).detail;
       setOpen(true);
       setQuery("");
+      setCurrentIndex(0);
       setOnPickOverride(() => detail?.onPick ?? null);
       setDialogTitle(detail?.title ?? DEFAULT_TITLE);
       setDialogDescription(detail?.description ?? DEFAULT_DESCRIPTION);
@@ -91,6 +92,7 @@ export function LinkPicker() {
       : noteTabs;
     return filtered.sort((a, b) => a.displayTitle.localeCompare(b.displayTitle));
   }, [noteTabs, query]);
+  const activeIndex = Math.min(currentIndex, Math.max(0, results.length - 1));
 
   const handlePick = (tab: LinkPickerEntry) => {
     if (onPickOverride) {
@@ -113,62 +115,41 @@ export function LinkPicker() {
         }
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="workflow-dialog">
         <DialogHeader>
           <DialogTitle>{dialogTitle}</DialogTitle>
-          <DialogDescription>{dialogDescription}</DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-3">
-          <Input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search notes..."
+          <DialogDescription className={dialogDescription === DEFAULT_DESCRIPTION ? "sr-only" : undefined}>{dialogDescription}</DialogDescription>
+          <Input ref={inputRef} value={query} aria-label="Search files" placeholder="Search files…"
+            className="mt-2" role="combobox" aria-autocomplete="list" aria-controls={resultsId}
+            aria-expanded={results.length > 0}
+            aria-activedescendant={results[activeIndex] ? resultsId + "-" + activeIndex : undefined}
+            onChange={(event) => { setQuery(event.target.value); setCurrentIndex(0); }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && results[0]) {
+              if (event.nativeEvent.isComposing || !results.length) return;
+              if (event.key === "Enter") {
                 event.preventDefault();
-                handlePick(results[0]);
+                handlePick(results[activeIndex]);
+              } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const next = Math.max(0, Math.min(results.length - 1, activeIndex + (event.key === "ArrowDown" ? 1 : -1)));
+                setCurrentIndex(next);
+                document.getElementById(resultsId + "-" + next)?.scrollIntoView({ block: "nearest" });
               }
-              if (event.key === "Escape") setOpen(false);
-            }}
-          />
-
-          <ScrollArea className="max-h-64 rounded-md border border-border">
-            <div className="p-2 space-y-1">
-              {results.length === 0 ? (
-                <p className="px-2 py-3 text-xs text-muted-foreground">
-                  No notes match that search.
-                </p>
-              ) : (
-                results.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => handlePick(tab)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors",
-                      "hover:bg-muted"
-                    )}
-                  >
-                    {(() => {
-                      const Icon = getTypeIcon(tab.noteType);
-                      return <Icon className="h-3.5 w-3.5 text-muted-foreground" />;
-                    })()}
-                    <span className="truncate">{tab.displayTitle}</span>
-                    <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground">
-                      {getTypeLabel(tab.noteType)}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
-          </ScrollArea>
-
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-            <Link2 className="h-3 w-3" />
-            Links stay connected when a document is renamed or moved.
-          </div>
+            }} />
+        </DialogHeader>
+        <div className="workflow-dialog-body popup-link-results" id={resultsId} role="listbox" aria-label="Files">
+          {results.length === 0 ? <p className="popup-note" role="status">No matching files.</p> : results.map((tab, index) => {
+            const Icon = getTypeIcon(tab.noteType);
+            return (
+              <button key={tab.id} id={resultsId + "-" + index} type="button" role="option"
+                aria-selected={activeIndex === index} className="popup-preset-row"
+                tabIndex={-1} onMouseMove={() => setCurrentIndex(index)} onClick={() => handlePick(tab)}>
+                <Icon size={15} />
+                <span className="min-w-0 flex-1 truncate text-sm">{tab.displayTitle}</span>
+                <span className="popup-note">{getTypeLabel(tab.noteType)}</span>
+              </button>
+            );
+          })}
         </div>
       </DialogContent>
     </Dialog>

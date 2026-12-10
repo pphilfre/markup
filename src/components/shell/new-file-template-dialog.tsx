@@ -30,63 +30,67 @@ export function NewFileTemplateDialog() {
   const updateSettings = useEditorStore((s) => s.updateSettings);
 
   const [selectedTemplate, setSelectedTemplate] = useState<NoteTemplateId>("blank");
+  const cancel = () => {
+    setSelectedTemplate("blank");
+    closeTemplateDialog();
+  };
 
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) closeTemplateDialog();
+        if (!nextOpen) cancel();
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="workflow-dialog">
         <DialogHeader>
-          <DialogTitle>Create New File</DialogTitle>
-          <DialogDescription>
-            Pick a template for your new note.
+          <DialogTitle>New note</DialogTitle>
+          <DialogDescription className="sr-only">
+            Choose a template, then create your note.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-2">
-          {NOTE_TEMPLATES.map((template) => {
-            const Icon = TEMPLATE_ICONS[template.id];
-            const active = selectedTemplate === template.id;
-            return (
-              <button
-                key={template.id}
-                type="button"
-                onClick={() => setSelectedTemplate(template.id)}
-                className={cn(
-                  "flex items-start gap-3 rounded-md border px-3 py-2 text-left transition-colors",
-                  active
-                    ? "border-primary bg-primary/5"
-                    : "border-border hover:border-primary/40 hover:bg-muted/40"
-                )}
-              >
-                <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">{template.label}</p>
-                  <p className="text-xs text-muted-foreground">{template.description}</p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center justify-between rounded-md border border-border bg-muted/20 px-3 py-2">
-          <div>
-            <p className="text-xs font-medium text-foreground">Show template picker on every new file</p>
-            <p className="text-[11px] text-muted-foreground">Turn this off to create blank files immediately.</p>
+        <div className="workflow-dialog-body popup-form">
+          <div className="popup-preset-list" role="group" aria-label="Note templates">
+            {NOTE_TEMPLATES.map((template) => {
+              const Icon = TEMPLATE_ICONS[template.id];
+              const active = selectedTemplate === template.id;
+              return (
+                <button
+                  key={template.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedTemplate(template.id)}
+                  className="popup-preset-row"
+                >
+                  <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-foreground">{template.label}</p>
+                    <p className="text-xs text-muted-foreground">{template.description}</p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-          <Switch
-            checked={promptForTemplateOnNewFile}
-            onCheckedChange={(checked) => updateSettings({ promptForTemplateOnNewFile: !!checked })}
-          />
-        </div>
 
+          <div className="flex items-center justify-between border-t border-border pt-3 gap-3">
+            <div>
+              <p className="text-xs font-medium text-foreground">Show template picker for new notes</p>
+            </div>
+            <Switch
+              aria-label="Show template picker when creating a note"
+              checked={promptForTemplateOnNewFile}
+              onCheckedChange={(checked) => updateSettings({ promptForTemplateOnNewFile: !!checked })}
+            />
+          </div>
+        </div>
         <DialogFooter>
-          <Button variant="outline" onClick={closeTemplateDialog}>Cancel</Button>
-          <Button onClick={() => createTabFromTemplate(selectedTemplate)}>
-            {selectedTemplate === "blank" ? "Create Blank Note" : "Create from Template"}
+          <Button variant="ghost" onClick={cancel}>Cancel</Button>
+          <Button onClick={() => {
+            createTabFromTemplate(selectedTemplate);
+            setSelectedTemplate("blank");
+          }}>
+            {selectedTemplate === "blank" ? "Create blank note" : "Create note"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,101 +1,40 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from "react";
-import { EditorState, Compartment } from "@codemirror/state";
+import { EditorState, Compartment, Transaction } from "@codemirror/state";
 import { EditorView, ViewUpdate, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, rectangularSelection, highlightWhitespace } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { Prec } from "@codemirror/state";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { bracketMatching, indentOnInput, foldGutter, foldKeymap, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, indentOnInput, indentUnit, syntaxTree, foldGutter, foldKeymap, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
-import { useEditorStore } from "@/lib/store";
+import { useEditorStore, type Settings } from "@/lib/store";
+import { markdownListBreak, markdownTypingEdit } from "@/lib/markdown-typing";
 import { darkTheme, darkHighlightStyle, lightTheme, lightHighlightStyle } from "./theme";
 import { EditorContextMenu } from "./context-menu";
 
-// ── Smart list indentation ────────────────────────────────────────────────
-
-const listContinueRegex = /^(\s*)([-*+]|(\d+)\.) (\[[ x]\] )?/;
-
-function smartListKeymap() {
-  return Prec.high(
-    keymap.of([
-      {
-        key: "Enter",
-        run: (view: EditorView) => {
-          const { state } = view;
-          const { from } = state.selection.main;
-          const line = state.doc.lineAt(from);
-          const match = line.text.match(listContinueRegex);
-          if (!match) return false;
-
-          const [fullMatch, indent, marker, num, checkbox] = match;
-          // If the line is ONLY the list prefix (empty item), remove it and exit list
-          if (line.text.trim() === fullMatch.trim()) {
-            view.dispatch({
-              changes: { from: line.from, to: line.to, insert: "" },
-              selection: { anchor: line.from },
-            });
-            return true;
-          }
-
-          // Build continuation marker
-          let nextMarker = marker;
-          if (num !== undefined) {
-            nextMarker = (parseInt(num, 10) + 1) + ".";
-          }
-          const prefix = checkbox ? `${indent}${nextMarker} [ ] ` : `${indent}${nextMarker} `;
-          view.dispatch({
-            changes: { from, to: from, insert: "\n" + prefix },
-            selection: { anchor: from + 1 + prefix.length },
-          });
-          return true;
-        },
-      },
-      {
-        key: "Tab",
-        run: (view: EditorView) => {
-          const { state } = view;
-          const { from, to } = state.selection.main;
-          const line = state.doc.lineAt(from);
-          if (!listContinueRegex.test(line.text)) return false;
-          const startLine = state.doc.lineAt(from);
-          const endLine = state.doc.lineAt(to);
-          const changes: { from: number; to: number; insert: string }[] = [];
-          for (let i = startLine.number; i <= endLine.number; i++) {
-            const l = state.doc.line(i);
-            changes.push({ from: l.from, to: l.from, insert: "  " });
-          }
-          view.dispatch({ changes });
-          return true;
-        },
-      },
-      {
-        key: "Shift-Tab",
-        run: (view: EditorView) => {
-          const { state } = view;
-          const { from, to } = state.selection.main;
-          const line = state.doc.lineAt(from);
-          if (!listContinueRegex.test(line.text)) return false;
-          const startLine = state.doc.lineAt(from);
-          const endLine = state.doc.lineAt(to);
-          const changes: { from: number; to: number; insert: string }[] = [];
-          for (let i = startLine.number; i <= endLine.number; i++) {
-            const l = state.doc.line(i);
-            if (l.text.startsWith("  ")) {
-              changes.push({ from: l.from, to: l.from + 2, insert: "" });
-            } else if (l.text.startsWith("\t")) {
-              changes.push({ from: l.from, to: l.from + 1, insert: "" });
-            }
-          }
-          if (changes.length) view.dispatch({ changes });
-          return true;
-        },
-      },
-    ])
-  );
+function smartListKeymap(settings: Settings) {
+  return Prec.high(keymap.of([{
+    key: "Enter",
+    run: (view) => {
+      if (settings.autoFormatLists) return insertNewlineContinueMarkup(view);
+      const { from, to } = view.state.selection.main;
+      const line = view.state.doc.lineAt(from);
+      if (from !== to || from !== line.to) return false;
+      const next = markdownListBreak(line.text, settings.continueListOnEnter, settings.autoFormatLists);
+      if (!next) return false;
+      const insert = next.empty ? "" : "\n" + next.prefix;
+      view.dispatch({
+        changes: { from: next.empty ? line.from : from, to, insert },
+        selection: { anchor: next.empty ? line.from : from + insert.length },
+        userEvent: "input",
+      });
+      return true;
+    },
+  }, { key: "Backspace", run: deleteMarkupBackward }]));
 }
 
 // ── Plain Enter — always insert a newline (runs at low priority, after list handler) ──
@@ -117,6 +56,8 @@ function plainEnterKeymap() {
 }
 
 export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => void } = {}) {
+  const onScrollRef = useRef(onScroll);
+  useEffect(() => { onScrollRef.current = onScroll; }, [onScroll]);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const settingsCompartment = useRef(new Compartment());
@@ -170,7 +111,10 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
     [insertNoteLink]
   );
 
-  const buildSettingsExtensions = useCallback((s: typeof settings) => [
+  const buildSettingsExtensions = useCallback((s: Settings, appearance: "dark" | "light") => [
+    ...(appearance === "dark"
+      ? [darkTheme, darkHighlightStyle]
+      : [lightTheme, lightHighlightStyle]),
     EditorView.theme({
       "&": {
         fontFamily: s.fontFamily,
@@ -182,8 +126,9 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
         ...(s.maxLineWidth > 0 ? { maxWidth: s.maxLineWidth + "ch", margin: "0 auto" } : {}),
       },
       ".cm-scroller": {
-        paddingLeft: s.editorMargin + "px",
-        paddingRight: s.editorMargin + "px",
+        fontFamily: "inherit",
+        paddingInline: "min(" + s.editorMargin + "px, 5vw)",
+        paddingBlock: "24px 40px",
       },
       // Fix: scope code block highlighting so it doesn't bleed past the closing fence
       ".cm-line .tok-string": { color: "inherit" },
@@ -194,23 +139,38 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
         : {}),
     }),
     EditorView.contentAttributes.of({
+      "aria-label": "Markdown source",
       spellcheck: s.spellCheck ? "true" : "false",
       autocorrect: s.spellCheck && s.suggestCorrectionsOnDoubleTap ? "on" : "off",
       autocomplete: s.spellCheck && s.suggestCorrectionsOnDoubleTap ? "on" : "off",
       autocapitalize: s.autoPunctuation ? "sentences" : "off",
     }),
     EditorView.inputHandler.of((view, from, to, text) => {
-      if (!s.autoPunctuation || text !== " " || from !== to || from < 2) return false;
-      const trailing = view.state.sliceDoc(from - 2, from);
-      if (trailing[1] !== " " || !/[A-Za-z0-9\])"']/.test(trailing[0])) return false;
-
+      if (text.length !== 1 || view.composing || view.state.selection.ranges.length !== 1) return false;
+      const node = syntaxTree(view.state).resolveInner(from, -1);
+      for (let current: typeof node | null = node; current; current = current.parent) {
+        if (["FencedCode", "CodeBlock", "InlineCode"].includes(current.name)) return false;
+      }
+      const line = view.state.doc.lineAt(from);
+      const edit = markdownTypingEdit(s, view.state.sliceDoc(line.from, from), view.state.sliceDoc(from, to),
+        text, view.state.sliceDoc(to, Math.max(to, line.to)));
+      if (!edit) return false;
       view.dispatch({
-        changes: { from: from - 1, to: from, insert: ". " },
-        selection: { anchor: from + 1 },
+        changes: { from: from - edit.back, to, insert: edit.text },
+        selection: { anchor: from - edit.back + edit.cursor },
+        userEvent: "input.type",
       });
       return true;
     }),
+    EditorState.allowMultipleSelections.of(s.multiCursorSupport),
+    ...(s.multiCursorSupport ? [rectangularSelection()] : []),
+    ...(s.highlightMatchingBrackets ? [bracketMatching()] : []),
+    ...(s.autoCloseBrackets ? [closeBrackets(), Prec.high(keymap.of(closeBracketsKeymap))] : []),
+    ...(s.autoFormatLists ? [indentOnInput()] : []),
+    ...(s.continueListOnEnter ? [smartListKeymap(s)] : []),
+    indentUnit.of(s.convertTabsToSpaces ? " ".repeat(s.tabSize) : "\t"),
     ...(s.wordWrap ? [EditorView.lineWrapping] : []),
+    ...(s.highlightCurrentLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []),
     ...(s.showInvisibleCharacters ? [highlightWhitespace()] : []),
     syntaxHighlighting(
       HighlightStyle.define([
@@ -224,9 +184,9 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: settingsCompartment.current.reconfigure(buildSettingsExtensions(settings)),
+      effects: settingsCompartment.current.reconfigure(buildSettingsExtensions(settings, theme)),
     });
-  }, [settings, buildSettingsExtensions]);
+  }, [settings, theme, buildSettingsExtensions]);
 
   useEffect(() => {
     if (!containerRef.current || !activeTab) return;
@@ -273,17 +233,13 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
       doc: activeTab.content,
       extensions: [
         lineNumbers(),
-        ...(s.highlightCurrentLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []),
         drawSelection(),
-        ...(s.multiCursorSupport ? [rectangularSelection()] : []),
-        indentOnInput(),
-        ...(s.highlightMatchingBrackets ? [bracketMatching()] : []),
-        ...(s.autoCloseBrackets ? [closeBrackets()] : []),
+        EditorView.editorAttributes.compute(["selection"], (state) => ({
+          class: state.selection.ranges.some((range) => !range.empty) ? "cm-has-selection" : "",
+        })),
         foldGutter(),
         highlightSelectionMatches(),
         history(),
-        // List continuation runs at high priority (before defaultKeymap)
-        ...(s.continueListOnEnter ? [smartListKeymap()] : []),
         formattingKeymap,
         // Plain Enter at normal priority — ensures newline always works
         plainEnterKeymap(),
@@ -292,15 +248,10 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
           ...historyKeymap,
           ...searchKeymap,
           ...foldKeymap,
-          ...(s.autoCloseBrackets ? closeBracketsKeymap : []),
           indentWithTab,
         ]),
-        markdown({ base: markdownLanguage, codeLanguages: languages }),
-        ...(theme === "dark"
-          ? [darkTheme, darkHighlightStyle]
-          : [lightTheme, lightHighlightStyle]),
-        settingsCompartment.current.of(buildSettingsExtensions(s)),
-        ...(s.convertTabsToSpaces ? [EditorState.languageData.of(() => [{ indentOnInput: /^\s*([-*+] |(\d+)[.)]\s|\[[ x]\]\s)/ }])] : []),
+        markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }),
+        settingsCompartment.current.of(buildSettingsExtensions(s, useEditorStore.getState().theme)),
         onContentChange(activeTab.id),
       ],
     });
@@ -321,7 +272,7 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
         scrollHandler = () => {
           const max = scroller.scrollHeight - scroller.clientHeight;
           const fraction = max > 0 ? scroller.scrollTop / max : 0;
-          onScroll(fraction);
+          onScrollRef.current?.(fraction);
         };
         scroller.addEventListener("scroll", scrollHandler, { passive: true });
       }
@@ -340,7 +291,29 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
       setEditorView(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab?.id, theme]);
+  }, [activeTab?.id]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const id = activeTab?.id;
+    if (!view || !id) return;
+    const latest = useEditorStore.getState().tabs.find((tab) => tab.id === id)?.content;
+    if (latest === undefined) return;
+    const current = view.state.doc.toString();
+    if (latest === current) return;
+    let from = 0;
+    let to = current.length;
+    let newEnd = latest.length;
+    while (from < to && from < newEnd && current[from] === latest[from]) from++;
+    while (to > from && newEnd > from && current[to - 1] === latest[newEnd - 1]) {
+      to--;
+      newEnd--;
+    }
+    view.dispatch({
+      changes: { from, to, insert: latest.slice(from, newEnd) },
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }, [activeTab?.content, activeTab?.id]);
 
   if (!activeTab) {
     return (
@@ -365,7 +338,7 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
         ref={containerRef}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-        className="flex-1 overflow-auto [&_.cm-editor]:h-full [&_.cm-editor]:outline-none [&_.cm-scroller]:px-6 [&_.cm-scroller]:py-2"
+        className="min-h-0 flex-1 overflow-hidden [&_.cm-editor]:h-full [&_.cm-editor]:outline-none"
       />
     </EditorContextMenu>
   );

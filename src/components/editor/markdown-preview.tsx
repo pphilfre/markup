@@ -10,11 +10,16 @@ import { remarkDefinitionList, defListHastHandlers } from "remark-definition-lis
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
+import { markdownSanitizeSchema } from "@/lib/markdown-sanitize";
 import "katex/dist/katex.min.css";
 import { emojify } from "node-emoji";
 import { useEditorStore } from "@/lib/store";
 import { isTauri, openExternal } from "@/lib/tauri";
 import type { Components } from "react-markdown";
+import type { Element as HastElement, Root } from "hast";
+import { AlertCircle, AlertTriangle, Info, Lightbulb, Pin } from "lucide-react";
+import { markdownLanguage } from "@codemirror/lang-markdown";
 
 // ── Backlink helpers ──────────────────────────────────────────────────────
 
@@ -31,12 +36,12 @@ function normalizeTitle(title: string): string {
 
 // ── Admonition types ──────────────────────────────────────────────────────
 
-const ADMONITION_TYPES: Record<string, { color: string; icon: string; label: string }> = {
-  NOTE: { color: "#3b82f6", icon: "ℹ️", label: "Note" },
-  TIP: { color: "#22c55e", icon: "💡", label: "Tip" },
-  IMPORTANT: { color: "#8b5cf6", icon: "📌", label: "Important" },
-  WARNING: { color: "#f97316", icon: "⚠️", label: "Warning" },
-  CAUTION: { color: "#ef4444", icon: "🔴", label: "Caution" },
+const ADMONITION_TYPES = {
+  NOTE: { color: "var(--primary)", Icon: Info, label: "Note" },
+  TIP: { color: "var(--success)", Icon: Lightbulb, label: "Tip" },
+  IMPORTANT: { color: "var(--primary)", Icon: Pin, label: "Important" },
+  WARNING: { color: "var(--amber-foreground, #b27634)", Icon: AlertTriangle, label: "Warning" },
+  CAUTION: { color: "var(--destructive)", Icon: AlertCircle, label: "Caution" },
 };
 
 function parseAdmonition(children: React.ReactNode): { type: string; content: React.ReactNode } | null {
@@ -100,7 +105,7 @@ export function MermaidBlock({ chart }: { chart: string }) {
             lineColor: color("--muted-foreground", isDark ? "#aba8b5" : "#625c6c"),
             fontFamily: styles.getPropertyValue("--font-geist-sans").trim(),
           },
-          securityLevel: "loose",
+          securityLevel: "strict",
           suppressErrorRendering: true,
         });
         const { svg: rendered } = await mermaid.render(renderId, chart);
@@ -141,40 +146,90 @@ export function MermaidBlock({ chart }: { chart: string }) {
  * - Convert definition blocks (term: definition) to dl/dt/dd
  */
 function preprocessMarkdown(content: string): string {
-  // Emoji shortcodes
-  let out = emojify(content, { fallback: (name) => `:${name}:` });
-
-  // ==highlight== → custom marker (we'll handle in rehype via a remark plugin approach)
-  // Use a placeholder that won't conflict with other syntax
-  out = out.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
-
-  return out;
+  const format = (text: string) => emojify(
+    text.replace(/\[\[([^\]\n]+)\]\]/g, (_, title) => `[${title}](#wiki/${encodeURIComponent(title)})`),
+    { fallback: (name) => `:${name}:` },
+  ).replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
+  let output = "";
+  let offset = 0;
+  markdownLanguage.parser.parse(content).iterate({
+    enter(node) {
+      if (!["InlineCode", "FencedCode", "CodeBlock"].includes(node.name)) return;
+      output += format(content.slice(offset, node.from)) + content.slice(node.from, node.to);
+      offset = node.to;
+      return false;
+    },
+  });
+  return output + format(content.slice(offset));
 }
 
-// ── Preview Component ─────────────────────────────────────────────────────
+function documentBlocks({ live }: { live: boolean }) {
+  return (tree: Root) => {
+    function labelTasks(node: HastElement, line?: number) {
+      const sourceLine = node.tagName === "li" ? node.position?.start.line ?? line : line;
+      if (node.tagName === "input" && node.properties.type === "checkbox" && sourceLine) {
+        node.properties.dataSourceLine = sourceLine;
+      }
+      for (const child of node.children) {
+        if (child.type === "element") labelTasks(child, sourceLine);
+      }
+    }
+    tree.children = tree.children.map((node) => {
+      if (node.type !== "element") return node;
+      labelTasks(node);
+      if (!node.position) return node;
+      const { start, end } = node.position;
+      if (!live) {
+        node.properties.dataSourceLine = start.line;
+        node.properties.dataSourceEnd = end.line;
+        return node;
+      }
+      return {
+        type: "element",
+        tagName: "div",
+        properties: { dataLiveStart: start.line, dataLiveEnd: end.line, dataLiveKind: node.tagName },
+        children: [node],
+      } satisfies HastElement;
+    });
+  };
+}
+
+export function markdownSheetStyle(settings: { maxLineWidth: number; editorMargin: number; fontSize: number; lineHeight: number }): React.CSSProperties {
+  return {
+    "--markdown-measure": settings.maxLineWidth > 0 ? `${settings.maxLineWidth}ch` : "100%",
+    "--markdown-gutter": `${settings.editorMargin}px`,
+    "--markdown-size": `${settings.fontSize}px`,
+    "--markdown-leading": settings.lineHeight,
+  } as React.CSSProperties;
+}
 
 export function MarkdownPreview({
   id,
   onScroll,
   content: contentProp,
   standalone,
+  split = false,
+  liveBlock,
 }: {
   id?: string;
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void;
   content?: string;
   standalone?: boolean;
+  split?: boolean;
+  liveBlock?: Components["div"];
 } = {}) {
   const activeTabId = useEditorStore((s) => s.activeTabId);
   const tabs = useEditorStore((s) => s.tabs);
   const switchTab = useEditorStore((s) => s.switchTab);
   const updateContent = useEditorStore((s) => s.updateContent);
+  const settings = useEditorStore((s) => s.settings);
 
   const activeTab = standalone ? null : tabs.find((t) => t.id === activeTabId);
   const rawContent = contentProp ?? activeTab?.content ?? "";
 
   // Backlinks
   const backlinks = useMemo(() => {
-    if (!activeTab || standalone) return [];
+    if (!activeTab || standalone || split || liveBlock) return [];
     const titleNoExt = normalizeTitle(activeTab.title);
     return tabs.filter((t) => {
       if (t.id === activeTab.id) return false;
@@ -185,7 +240,7 @@ export function MarkdownPreview({
           ref.toLowerCase() === activeTab.title.toLowerCase()
       );
     });
-  }, [tabs, activeTab, standalone]);
+  }, [tabs, activeTab, standalone, split, liveBlock]);
 
   const handleBacklinkClick = useCallback(
     (title: string) => {
@@ -199,41 +254,18 @@ export function MarkdownPreview({
   );
 
   // Pre-process: wiki-links + emoji + highlight marks
-  const processedContent = useMemo(() => {
-    if (!rawContent) return "";
-    let out = rawContent.replace(/\[\[([^\]]+)\]\]/g, (_, title) => `[${title}](#wiki/${encodeURIComponent(title)})`);
-    out = preprocessMarkdown(out);
-    return out;
-  }, [rawContent]);
+  const processedContent = useMemo(() => preprocessMarkdown(rawContent), [rawContent]);
 
   // Checkbox toggle handler
   const handleCheckboxToggle = useCallback(
-    (sourceLine: number | undefined, fallbackIndex: number, checked: boolean) => {
+    (sourceLine: number | undefined, checked: boolean) => {
       if (!activeTab) return;
       const lines = activeTab.content.split("\n");
 
-      const taskRegex = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]/;
-      const markerRegex = /\[[ xX]\]/;
-
-      if (typeof sourceLine === "number" && sourceLine > 0) {
-        const directIndex = sourceLine - 1;
-        if (directIndex >= 0 && directIndex < lines.length && taskRegex.test(lines[directIndex])) {
-          lines[directIndex] = lines[directIndex].replace(markerRegex, checked ? "[x]" : "[ ]");
-          updateContent(activeTab.id, lines.join("\n"));
-          return;
-        }
-      }
-
-      let checkboxCount = 0;
-      for (let i = 0; i < lines.length; i++) {
-        if (taskRegex.test(lines[i])) {
-          if (checkboxCount === fallbackIndex) {
-            lines[i] = lines[i].replace(markerRegex, checked ? "[x]" : "[ ]");
-            break;
-          }
-          checkboxCount += 1;
-        }
-      }
+      const index = (sourceLine ?? 0) - 1;
+      const marker = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)[ xX](\])/;
+      if (index < 0 || !marker.test(lines[index] ?? "")) return;
+      lines[index] = lines[index].replace(marker, (_, prefix, suffix) => prefix + (checked ? "x" : " ") + suffix);
       updateContent(activeTab.id, lines.join("\n"));
     },
     [activeTab, updateContent]
@@ -261,19 +293,17 @@ export function MarkdownPreview({
   // Custom components
   const components = useMemo<Components>(
     () => {
-      // Reset checkbox counter each render
-      let checkboxIdx = 0;
-
       const heading = (Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6"): Components["h1"] =>
         function DocumentHeading({ node, ...props }) {
           return <Tag {...props} tabIndex={-1} data-document-line={node?.position?.start.line} />;
         };
 
       return {
+        div: liveBlock,
         h1: heading("h1"), h2: heading("h2"), h3: heading("h3"),
         h4: heading("h4"), h5: heading("h5"), h6: heading("h6"),
-        pre: ({ children }) => isValidElement<{ className?: string }>(children) && children.props.className?.split(" ").includes("language-mermaid")
-          ? children : <pre>{children}</pre>,
+        pre: ({ children, node, ...props }) => isValidElement<{ className?: string }>(children) && children.props.className?.split(" ").includes("language-mermaid")
+          ? <div data-source-line={node?.properties.dataSourceLine} data-source-end={node?.properties.dataSourceEnd}>{children}</div> : <pre {...props}>{children}</pre>,
         // Code blocks: mermaid diagrams + syntax highlighting scoped to pre>code
         code: ({ className, children, ...props }) => {
           const match = /language-(\w+)/.exec(className || "");
@@ -301,7 +331,7 @@ export function MarkdownPreview({
               <button
                 onClick={(e) => { e.preventDefault(); handleBacklinkClick(title); }}
                 className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-sm font-medium transition-colors"
-                style={{ background: "var(--accent-color, #7c3aed)20", color: "var(--accent-color, #7c3aed)" }}
+                style={{ background: "color-mix(in srgb, var(--primary) 10%, transparent)", color: "var(--primary)" }}
               >
                 <span className="opacity-60">[[</span>{children}<span className="opacity-60">]]</span>
               </button>
@@ -315,7 +345,8 @@ export function MarkdownPreview({
                 {...props}
                 onClick={(e) => {
                   e.preventDefault();
-                  const target = document.getElementById(href.slice(1));
+                  const id = href.slice(1);
+                  const target = document.getElementById(id) ?? document.getElementById(`user-content-${id}`);
                   target?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
               >
@@ -339,18 +370,18 @@ export function MarkdownPreview({
         },
 
         // Admonitions via blockquotes
-        blockquote: ({ children, ...props }) => {
+        blockquote: ({ children, node, ...props }) => {
           const admonition = parseAdmonition(children);
           if (admonition) {
-            const config = ADMONITION_TYPES[admonition.type];
+            const config = ADMONITION_TYPES[admonition.type as keyof typeof ADMONITION_TYPES];
             if (config) {
               return (
-                <div className="admonition my-4 rounded-lg border-l-4 p-4"
-                  style={{ borderLeftColor: config.color, background: `${config.color}10` }}>
+                <div className="admonition markdown-callout" data-source-line={node?.properties.dataSourceLine} data-source-end={node?.properties.dataSourceEnd}
+                  style={{ borderInlineStartColor: config.color, background: `color-mix(in srgb, ${config.color} 8%, var(--background))` }}>
                   <div className="mb-1 flex items-center gap-1.5 font-semibold text-sm" style={{ color: config.color }}>
-                    <span>{config.icon}</span><span>{config.label}</span>
+                    <config.Icon size={15} aria-hidden /><span>{config.label}</span>
                   </div>
-                  <div className="text-sm leading-relaxed">{admonition.content}</div>
+                  <div>{admonition.content}</div>
                 </div>
               );
             }
@@ -359,21 +390,16 @@ export function MarkdownPreview({
         },
 
         // Clickable checkboxes in preview
-        input: ({ type, checked, disabled, node, ...props }) => {
+        input: ({ type, checked, node, ...props }) => {
           if (type === "checkbox") {
-            void disabled;
-            const idx = checkboxIdx++;
-            const sourceLine =
-              typeof node?.position?.start?.line === "number"
-                ? node.position.start.line
-                : undefined;
+            const sourceLine = Number(node?.properties.dataSourceLine) || node?.position?.start.line;
             return (
               <input
+                {...props}
                 type="checkbox"
                 checked={checked}
-                onChange={(e) => handleCheckboxToggle(sourceLine, idx, e.target.checked)}
-                className="cursor-pointer"
-                {...props}
+                disabled={!activeTab || !sourceLine}
+                onChange={(e) => handleCheckboxToggle(sourceLine, e.target.checked)}
               />
             );
           }
@@ -393,7 +419,7 @@ export function MarkdownPreview({
         dd: ({ children, ...props }) => <dd className="ml-4 text-muted-foreground text-sm mt-0.5" {...props}>{children}</dd>,
       };
     },
-    [handleBacklinkClick, handleCheckboxToggle, handleExternalLinkClick]
+    [activeTab, handleBacklinkClick, handleCheckboxToggle, handleExternalLinkClick, liveBlock]
   );
 
   if (!standalone && !activeTab) {
@@ -404,18 +430,16 @@ export function MarkdownPreview({
     );
   }
 
-  if (!rawContent.trim()) {
+  if (!liveBlock && !rawContent.trim()) {
     return (
-      <div className="flex flex-1 items-center justify-center text-muted-foreground">
-        <p className="text-sm">Nothing to preview</p>
+      <div id={id} className={split ? "markdown-split-empty" : "flex flex-1 items-center justify-center text-muted-foreground"}>
+        <p className="text-sm">{split ? "Start writing in Source to see the preview." : "Nothing to preview"}</p>
       </div>
     );
   }
 
-  return (
-    <div id={id} onScroll={onScroll} className="flex-1 overflow-auto">
-      <article className="markdown-body mx-auto max-w-3xl px-8 py-6">
-        <ReactMarkdown
+  const renderedDocument = (
+    <ReactMarkdown
           remarkPlugins={[
             [remarkGfm, { singleTilde: false, breaks: true }],
             remarkMath,
@@ -424,17 +448,27 @@ export function MarkdownPreview({
           ]}
           rehypePlugins={[
             rehypeRaw,
+            [rehypeSanitize, markdownSanitizeSchema],
             rehypeHighlight,
             rehypeKatex,
+            [documentBlocks, { live: Boolean(liveBlock) }],
           ]}
           remarkRehypeOptions={{ handlers: defListHastHandlers, allowDangerousHtml: true }}
           components={components}
         >
           {processedContent}
-        </ReactMarkdown>
+    </ReactMarkdown>
+  );
+
+  if (liveBlock) return renderedDocument;
+
+  return (
+    <div id={id} onScroll={onScroll} className="markdown-reading-scroll min-w-0 flex-1 overflow-auto">
+      <article className="markdown-body markdown-reading-sheet" style={markdownSheetStyle(settings)}>
+        {renderedDocument}
 
         {/* Backlinks section */}
-        {backlinks.length > 0 && (
+        {!split && backlinks.length > 0 && (
           <div className="mt-8 border-t border-border pt-4">
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Backlinks

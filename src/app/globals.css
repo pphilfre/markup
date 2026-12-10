@@ -61,6 +61,7 @@
   --nav-row-height: 28px;
   --chrome-radius: 5px;
   --surface-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --text-selection: color-mix(in srgb, var(--primary) 30%, transparent);
   --success: #287447;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -142,7 +143,7 @@
 
 /* Selection styling */
 ::selection {
-  background: color-mix(in srgb, var(--primary) 34%, transparent);
+  background: var(--text-selection);
 }
 
 /* ── Themed scrollbars ───────────────────────────────────────────────────── */
@@ -433,7 +434,7 @@
 .markdown-body h4,
 .markdown-body h5,
 .markdown-body h6 {
-  color: var(--accent-color, #7c3aed) !important;
+  color: color-mix(in srgb, var(--accent-color, #7c3aed) 65%, var(--foreground)) !important;
 }
 .dark .markdown-body :is(h1, h2, h3, h4, h5, h6) {
   color: color-mix(in srgb, var(--accent-color, #7c3aed) 45%, white) !important;
@@ -486,11 +487,6 @@
     overscroll-behavior: none;
     overflow: hidden;
     height: 100dvh;
-  }
-
-  /* Adjust CodeMirror for mobile — larger touch targets */
-  .cm-editor {
-    font-size: 15px !important;
   }
 
   .cm-scroller {
@@ -827,18 +823,18 @@ body > .rt-BaseDialogOverlay .rt-BaseDialogContent,
 }
 
 /* Highlighted */
-.dark [data-heading-style="highlighted"] .markdown-body h1,
-.dark [data-heading-style="highlighted"] .markdown-body h2,
-.dark [data-heading-style="highlighted"] .markdown-body h3,
-.dark [data-heading-style="highlighted"] .markdown-body h4 {
+.dark[data-heading-style="highlighted"] .markdown-body h1,
+.dark[data-heading-style="highlighted"] .markdown-body h2,
+.dark[data-heading-style="highlighted"] .markdown-body h3,
+.dark[data-heading-style="highlighted"] .markdown-body h4 {
   background: oklch(0.269 0 0);
   padding: 0.25em 0.5em;
   border-radius: 4px;
 }
-.light [data-heading-style="highlighted"] .markdown-body h1,
-.light [data-heading-style="highlighted"] .markdown-body h2,
-.light [data-heading-style="highlighted"] .markdown-body h3,
-.light [data-heading-style="highlighted"] .markdown-body h4 {
+.light[data-heading-style="highlighted"] .markdown-body h1,
+.light[data-heading-style="highlighted"] .markdown-body h2,
+.light[data-heading-style="highlighted"] .markdown-body h3,
+.light[data-heading-style="highlighted"] .markdown-body h4 {
   background: oklch(0.95 0 0);
   padding: 0.25em 0.5em;
   border-radius: 4px;
@@ -860,7 +856,7 @@ body > .rt-BaseDialogOverlay .rt-BaseDialogContent,
 }
 
 /* Button */
-.dark [data-link-style="button"] .markdown-body a {
+.dark[data-link-style="button"] .markdown-body a {
   display: inline-block;
   background: oklch(0.269 0 0);
   padding: 0.1em 0.5em;
@@ -868,7 +864,7 @@ body > .rt-BaseDialogOverlay .rt-BaseDialogContent,
   text-decoration: none !important;
   font-size: 0.9em;
 }
-.light [data-link-style="button"] .markdown-body a {
+.light[data-link-style="button"] .markdown-body a {
   display: inline-block;
   background: oklch(0.95 0 0);
   padding: 0.1em 0.5em;

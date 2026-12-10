@@ -1,8 +1,10 @@
 "use client";
+import { requestWorkspaceImport } from "@/lib/workspace-file-import";
 
-import { useState, type FormEvent } from "react";
+
+import { useRef, useState, type FormEvent } from "react";
 import {
-  Pin,
+  Star,
   CheckCheck,
   FileText,
   FolderOpen,
@@ -23,6 +25,7 @@ import {
   type Tab,
 } from "@/lib/store";
 import { titleWithoutExtension } from "@/lib/projects";
+import { getFolderPath } from "@/lib/document-links";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,6 +39,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -56,59 +62,76 @@ export const DOCUMENT_ICONS = {
 export function CreateMenu({
   label = "New note",
   onCreated,
+  iconOnly = false,
 }: {
   label?: string;
   onCreated?: () => void;
+  iconOnly?: boolean;
 }) {
   const createDocument = useEditorStore((s) => s.createProjectDocument);
+  const afterMenuClose = useRef<(() => void) | null>(null);
   const create = (type?: NoteType, template?: string) => {
-    createDocument(type, template);
+    if (type === "pdf") requestWorkspaceImport({ pdfOnly: true });
+    else createDocument(type, template);
     onCreated?.();
+  };
+  const createFromMenu = (type?: NoteType, template?: string) => {
+    afterMenuClose.current = () => create(type, template);
   };
   return (
     <div className="workspace-create-menu">
-      <Button size="sm" onClick={() => create()}>
+      {!iconOnly && <Button size="sm" onClick={() => create()}>
         <Plus size={15} />
         {label}
-      </Button>
+      </Button>}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             size="sm"
-            aria-label="More creation options"
-            className="create-menu-more"
+            aria-label={iconOnly ? "Create document" : "More creation options"}
+            title={iconOnly ? "Create document" : undefined}
+            className={iconOnly ? "workbench-create-toggle" : "create-menu-more"}
           >
-            <MoreHorizontal size={16} />
+            {iconOnly ? <><Plus size={17} /><span>New</span></> : <MoreHorizontal size={16} />}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onClick={() => create("note", "brief")}>
-            Project brief
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => create("note", "meeting")}>
-            Meeting notes
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => create("note", "decision")}>
-            Decision log
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {(["kanban", "whiteboard", "mindmap", "pdf"] as NoteType[]).map(
+        <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+          const action = afterMenuClose.current;
+          afterMenuClose.current = null;
+          if (!action) return;
+          event.preventDefault();
+          action();
+        }}>
+          {iconOnly && <DropdownMenuItem onSelect={() => createFromMenu()}>
+            <FileText size={15} /> New note
+          </DropdownMenuItem>}
+          {(["whiteboard", "mindmap", "kanban", "pdf"] as NoteType[]).map(
             (type) => {
               const Icon = DOCUMENT_ICONS[type];
               return (
-                <DropdownMenuItem key={type} onClick={() => create(type)}>
+                <DropdownMenuItem key={type} onSelect={() => createFromMenu(type)}>
                   <Icon size={15} />
                   {type === "kanban"
                     ? "Task board"
                     : type === "mindmap"
                       ? "Mind map"
                       : type === "pdf"
-                        ? "PDF document"
+                        ? "Import PDF"
                         : "Whiteboard"}
                 </DropdownMenuItem>
               );
             },
           )}
+          <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => requestWorkspaceImport(); }}>Import files</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger><FileText size={15} /> Note templates</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem onSelect={() => createFromMenu("note", "brief")}>Project brief</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => createFromMenu("note", "meeting")}>Meeting notes</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => createFromMenu("note", "decision")}>Decision log</DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -141,9 +164,7 @@ export function NewProjectDialog({
       <DialogContent className="workspace-project-dialog">
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
-          <DialogDescription>
-            Create a project to group related files and tasks.
-          </DialogDescription>
+          <DialogDescription className="sr-only">Name the project and choose whether to include a brief.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="workspace-project-form">
           <label className="workspace-field">
@@ -179,20 +200,18 @@ export function ProjectPages({
   onCreateProject: () => void;
 }) {
   const navigation = useEditorStore((s) => s.navigation);
+  const workspaceId = useEditorStore((s) => s.activeProfileId);
   if (navigation.page === "tasks")
     return (
       <div className="workspace-page workspace-page-wide">
-        <PageHeading
-          title={navigation.projectId ? "Tasks" : "My tasks"}
-          description={
-            navigation.projectId
-              ? "The next steps for this project."
-              : "The next steps, across your workspace."
-          }
-        />
+        <PageHeading title="Tasks">
+          <Button size="sm" onClick={() => useEditorStore.getState().createProjectDocument("kanban")}>
+            <Plus size={15} /> New board
+          </Button>
+        </PageHeading>
         <TaskBoardsBar projectId={navigation.projectId} />
         <TaskView
-          key={navigation.projectId ?? "workspace"}
+          key={navigation.projectId ?? workspaceId}
           projectId={navigation.projectId ?? undefined}
         />
       </div>
@@ -200,7 +219,7 @@ export function ProjectPages({
   if (navigation.page === "recent") return <RecentDocuments />;
   if (navigation.page === "trash") return <TrashPage />;
   if (navigation.page === "files" || navigation.page === "unfiled")
-    return <WorkspaceLibrary inbox={navigation.page === "unfiled"} />;
+    return <WorkspaceLibrary key={workspaceId + ":" + navigation.page} inbox={navigation.page === "unfiled"} />;
   if (["notes", "resources"].includes(navigation.page))
     return <DocumentLibrary />;
   if (navigation.projectId)
@@ -217,7 +236,7 @@ function RecentDocuments() {
   return (
     <section className="workspace-page">
       <PageHeading title="Recent documents" description="Files you have opened in this workspace." />
-      {recent.length ? <DocumentRows documents={recent} showProject /> : (
+      {recent.length ? <DocumentRows documents={recent} showProject showLastOpened /> : (
         <p className="workspace-muted-note">Open a file to see it here.</p>
       )}
     </section>
@@ -328,29 +347,38 @@ function DocumentLibrary() {
 export function DocumentRows({
   documents,
   showProject = false,
+  showLastOpened = false,
+  selection,
 }: {
   documents: Tab[];
   showProject?: boolean;
+  showLastOpened?: boolean;
+  selection?: { ids: ReadonlySet<string>; onChange: (id: string, checked: boolean) => void };
 }) {
   const open = useEditorStore((s) => s.openTab);
   const assign = useEditorStore((s) => s.assignDocument);
   const remove = useEditorStore((s) => s.deleteTab);
   const pin = useEditorStore((s) => s.togglePin);
   const data = useEditorStore((s) => s.projectData);
+  const folders = useEditorStore((s) => s.folders);
   return (
     <div className="document-list">
       {documents.map((tab) => {
         const Icon = DOCUMENT_ICONS[tab.noteType] ?? FileText;
         const meta = data.documents[tab.id];
         const project = meta?.projectId ? data.projects[meta.projectId] : null;
+        const location = (selection ? project?.name : getFolderPath(tab.folderId, folders) || project?.name);
+        const date = showLastOpened ? meta?.lastOpenedAt : meta?.updatedAt;
         return (
-          <div key={tab.id} className="document-row">
-            <Icon size={18} className="document-type-icon" />
+          <div key={tab.id} className="document-row" data-selected={selection?.ids.has(tab.id) || undefined}>
+            {selection && <input className="document-row-check" type="checkbox" aria-label={`Select ${tab.title}`}
+              checked={selection.ids.has(tab.id)} onChange={(event) => selection.onChange(tab.id, event.target.checked)} />}
+            <Icon size={18} className="document-type-icon" aria-hidden />
             <button className="document-row-main" onClick={() => open(tab.id)}>
               <strong>{titleWithoutExtension(tab.title)}</strong>
               {showProject && (
-                <span>
-                  {project?.name ??
+                <span title={location}>
+                  {location ||
                     (tab.noteType === "note"
                       ? "Note"
                       : tab.noteType === "kanban"
@@ -363,10 +391,10 @@ export function DocumentRows({
                 </span>
               )}
             </button>
-            {tab.pinned && <Pin size={13} className="text-muted-foreground" />}
+            {tab.pinned && <span aria-label="Favourite" title="Favourite"><Star size={13} className="text-muted-foreground" aria-hidden /></span>}
             <span className="document-date">
-              {meta?.updatedAt
-                ? new Date(meta.updatedAt).toLocaleDateString(undefined, {
+              {date
+                ? new Date(date).toLocaleDateString(undefined, {
                     month: "short",
                     day: "numeric",
                   })
@@ -375,7 +403,7 @@ export function DocumentRows({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
-                  aria-label={`Options for ${tab.title}`}
+                  aria-label={`Options for ${tab.title}${showProject && location ? ` in ${location}` : ""}`}
                   className="workspace-icon-button"
                 >
                   <MoreHorizontal size={17} />
@@ -386,30 +414,26 @@ export function DocumentRows({
                   Open document
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => pin(tab.id)}>
-                  {tab.pinned ? "Unpin" : "Pin document"}
+                  {tab.pinned ? "Remove from favourites" : "Add to favourites"}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <div className="px-2 py-1 text-xs text-muted-foreground">
-                  Move to project
-                </div>
-                <DropdownMenuItem onClick={() => assign(tab.id, null)}>
-                  No project
-                </DropdownMenuItem>
-                {Object.values(data.projects)
-                  .filter(
-                    (project) =>
-                      project.workspaceId === getTabWorkspaceId(tab) &&
-                      !project.archivedAt,
-                  )
-                  .map((project) => (
-                    <DropdownMenuItem
-                      key={project.id}
-                      onClick={() => assign(tab.id, project.id)}
-                    >
-                      {project.name}
-                    </DropdownMenuItem>
-                  ))}
-                <DropdownMenuSeparator />
+                {Object.values(data.projects).some(({ workspaceId, archivedAt }) => workspaceId === getTabWorkspaceId(tab) && !archivedAt) && (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>Move to project</DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="library-destination-menu">
+                      {project && <DropdownMenuItem onSelect={() => assign(tab.id, null)}>No project</DropdownMenuItem>}
+                      {Object.values(data.projects)
+                        .filter((destination) => destination.workspaceId === getTabWorkspaceId(tab) && !destination.archivedAt)
+                        .map((destination) => (
+                          <DropdownMenuItem key={destination.id} disabled={destination.id === project?.id}
+                            onSelect={() => assign(tab.id, destination.id)}>
+                            <span className="truncate">{destination.name}</span>
+                          </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                )}
+                {project?.archivedAt && <DropdownMenuItem onSelect={() => assign(tab.id, null)}>Remove from project</DropdownMenuItem>}
                 <DropdownMenuItem
                   variant="destructive"
                   onClick={() => remove(tab.id)}
@@ -432,18 +456,22 @@ function TrashPage() {
   const purge = useEditorStore((s) => s.purgeDocument);
   const update = useEditorStore((s) => s.updateTask);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
   const entries = Object.values(data.trash)
     .filter((entry) => getTabWorkspaceId(entry.document) === workspaceId)
     .sort((a, b) => b.deletedAt - a.deletedAt);
   const tasks = Object.values(data.tasks).filter(
     (task) => task.workspaceId === workspaceId && task.deletedAt,
-  );
+  ).sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
+  const confirming = confirmId ? entries.find((entry) => entry.id === confirmId) : undefined;
   return (
     <div className="workspace-page">
       <PageHeading
         title="Trash"
-        description="Restore work you still need. Items stay here until you delete them permanently."
+        description="Restore deleted documents and tasks."
       />
+      <div className="file-operation-status"><span role="status">{feedback}</span></div>
       {!entries.length && !tasks.length && (
         <div className="workspace-empty-inline">
           <Trash2 size={25} />
@@ -451,9 +479,11 @@ function TrashPage() {
           <p>Deleted documents and tasks will appear here.</p>
         </div>
       )}
-      {entries.map((entry) => (
+      {entries.map((entry) => {
+        const Icon = DOCUMENT_ICONS[entry.document.noteType] ?? FileText;
+        return (
         <div key={entry.id} className="document-row">
-          <FileText size={18} />
+          <Icon size={18} className="document-type-icon" aria-hidden />
           <div className="document-row-main">
             <strong>{titleWithoutExtension(entry.document.title)}</strong>
             <span>
@@ -462,7 +492,8 @@ function TrashPage() {
           </div>
           <button
             className="workspace-text-button"
-            onClick={() => restore(entry.id)}
+            aria-label={`Restore ${entry.document.title}`}
+            onClick={() => { restore(entry.id); setFeedback(`Restored ${entry.document.title}.`); }}
           >
             <RotateCcw size={14} />
             Restore
@@ -470,22 +501,24 @@ function TrashPage() {
           <button
             className="workspace-icon-button"
             aria-label={`Delete ${entry.document.title} permanently`}
-            onClick={() => setConfirmId(entry.id)}
+            onClick={(event) => { deleteTrigger.current = event.currentTarget; setConfirmId(entry.id); }}
           >
             <Trash2 size={15} />
           </button>
         </div>
-      ))}
+        );
+      })}
       {tasks.map((task) => (
         <div key={task.id} className="document-row">
-          <CheckCheck size={18} />
+          <CheckCheck size={18} className="document-type-icon" aria-hidden />
           <div className="document-row-main">
             <strong>{task.title}</strong>
-            <span>Task</span>
+            <span>Task · Deleted {new Date(task.deletedAt!).toLocaleDateString()}</span>
           </div>
           <button
             className="workspace-text-button"
-            onClick={() => update(task.id, { deletedAt: null })}
+            aria-label={`Restore task ${task.title}`}
+            onClick={() => { update(task.id, { deletedAt: null }); setFeedback(`Restored task ${task.title}.`); }}
           >
             <RotateCcw size={14} />
             Restore
@@ -498,22 +531,28 @@ function TrashPage() {
           if (!open) setConfirmId(null);
         }}
       >
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={(event) => {
+          if (!deleteTrigger.current?.isConnected) return;
+          event.preventDefault();
+          deleteTrigger.current.focus();
+        }}>
           <DialogHeader>
             <DialogTitle>Delete this document permanently?</DialogTitle>
             <DialogDescription>
-              This removes the document from the app’s trash. You won’t be able
-              to restore it here.
+              {confirming?.document.title} will be removed from Trash permanently.
             </DialogDescription>
           </DialogHeader>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setConfirmId(null)}>
+            <Button autoFocus variant="outline" onClick={() => setConfirmId(null)}>
               Cancel
             </Button>
             <Button
               variant="destructive"
               onClick={() => {
-                if (confirmId) purge(confirmId);
+                if (confirming) {
+                  purge(confirming.id);
+                  setFeedback(`Deleted ${confirming.document.title} permanently.`);
+                }
                 setConfirmId(null);
               }}
             >
