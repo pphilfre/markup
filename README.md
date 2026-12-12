@@ -1,157 +1,119 @@
 # Markup
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/pphilfre/markup-home/refs/heads/main/public/app.png" alt="Markup App Preview" width="100%" />
-</p>
+**A Markdown workspace for notes, projects, and visual thinking.**
 
-A keyboard-first Markdown workspace for connected notes, tasks, and visual thinking, built with **Next.js**, **TypeScript**, **Zustand**, **Convex or PostgreSQL**, and **WorkOS AuthKit**.
-Write with source, live editing, split preview, and the full formatting toolbar. Organise files in folders or projects, switch between task lists and full boards, and work across whiteboards, mind maps, PDFs, graph links, sharing, and local/remote sync.
+Write a first draft, connect your research, and turn ideas into tasks without leaving your notebook. Markup runs in the browser and as a Tauri desktop app, with local device storage and optional account sync.
 
-## What's new in v1.2.0
+[Open Markup](https://markup.freddiephilpot.dev) · [Desktop downloads](https://github.com/pphilfre/markup/releases) · [Changelog](CHANGELOG.md)
 
-Markup has a redesigned workspace with Favourites, Recent documents, compact tabs, and a docked inspector. Live mode renders Mermaid diagrams, code blocks, and tables. Tasks, graph search, and settings have updated layouts.
+![Markup workspace with a rendered Markdown note, folders, tabs, outline, and linked documents](docs/images/workspace.png)
 
-See the [changelog](CHANGELOG.md) for release notes.
+## Make room for your work
 
-## Project workspace
+- **Write your way.** Switch between Live, Source, Split, and Preview. Use Markdown formatting, task checkboxes, tables, syntax-highlighted code, Mermaid diagrams, and math.
+- **Keep ideas connected.** Link notes, follow backlinks, browse the knowledge graph, and use the inspector for outlines, properties, related documents, and device history.
+- **Organise by workspace and project.** Group documents into folders, pin favourites, add tags, reopen recent files, and move between workspaces without losing your open tabs.
+- **Plan alongside your notes.** Turn selected text into a linked task. Work in task lists or boards with priorities, dates, custom columns, filters, and drag-and-drop.
+- **Think visually.** Sketch on whiteboards, build mind maps, select and move groups of objects, and annotate PDFs.
+- **Find your place quickly.** Search notes, text, folders, projects, tasks, and commands with Ctrl/Cmd+K. Use the breadcrumb arrows to retrace your navigation.
+- **Bring work in and take it out.** Import Markdown, text, boards, mind maps, canvases, and PDFs. Export notes as Markdown, JSON, HTML, or through the PDF print flow; keep visual documents in their editable formats.
+- **Use AI when you need it.** Attach notes for context, choose an OpenRouter model, or request precise note edits that you can review, apply, and undo. AI requires sign-in and a server-side API key.
 
-- Create projects inside existing workspaces. Existing documents retain their folders and IDs. New captures inherit the current folder or project; loose captures go to **Inbox**, with batch moves into folders and projects.
-- Manage the same tasks in List and Board views, including tasks imported from existing `.kanban` documents.
-- Choose **Task** in a note to create a linked task; selecting text first uses it as the title and description.
-- Search files, tags, note text, folders, projects, tasks, and the original commands with **Ctrl+K**. The `?` prefix still searches text only, with navigation to matching lines.
-- Close tabs without deleting files. Deleted documents and tasks go to **Trash**; documents can be restored or permanently removed with confirmation.
-- Device saves, cloud sync, and desktop folder mirroring have separate status reporting. Local Markdown history keeps up to ten snapshots on the current device; competing incoming versions can be recovered there.
+![Markup task board showing To do, In progress, and Done columns, task priorities, search, and filters](docs/images/task-board.png)
 
-The first project migration saves an untouched backup under `markup-backup-before-projects-v1` in IndexedDB. Original document IDs and legacy board files are preserved. Project/task records use the versioned `projectData` workspace envelope in both backends. Local files, their board cards, tasks linked to local files, and local trash contents are excluded from cloud transport.
+Screenshots show the current interface with sample documents. Themes, typography, navigation, and panel layouts are configurable.
 
-### Upgrading an existing installation
+## What's new in v2.0.0
 
-For PostgreSQL, apply the included migration with `npx prisma migrate deploy`, then regenerate the client and deploy the web build. For Convex, deploy the updated schema and workspace functions with your usual configured deployment. Deploy the backend changes before distributing the new frontend. No live database migration or production deployment is performed by the local validation commands below.
+A more flexible workspace, clearer setup flows, back/forward navigation, consistent menus and dialogs, better task workflows, and improved behaviour in narrow windows. This release also strengthens account and private-share access checks, protects board and canvas data during sync, and improves PDF recovery and export handling.
 
-```bash
-npm test
-npm run typecheck
-npm run lint
-npm run build:docker
-```
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-`build:docker` creates the production web build without deploying Convex. `build:tauri` creates the desktop frontend export; `tauri:build -- --no-bundle` also compiles the native executable. Installer/updater signing remains part of the release workflow.
+## Storage, sync, and privacy
 
-The default backend is Convex; select PostgreSQL with `NEXT_PUBLIC_DB_PROVIDER=postgres`. Cloud sync and sharing require their configured service and account. Signed desktop releases and end-to-end multi-account sync require the corresponding credentials and deployment environment. The core project workflow works locally without signing in.
+Your workspace is saved on the current device in IndexedDB. Closing a tab keeps its document; deleting a document sends it to Trash. Device history retains up to ten recoverable snapshots per document where supported. Browser storage is not a substitute for backups: export important work before clearing site data or changing devices.
 
----
+Account sync supports **Convex** (the default backend) or **PostgreSQL with Prisma**. Sign-in uses **WorkOS AuthKit**. Cloud sync, sharing, and online PDFs need their configured backend and account; the core local workflow can be used without signing in.
 
-## Features
+The desktop app can mirror text-based documents to a local folder using `.md`, `.canvas`, `.mindmap`, and `.kanban` files. Local-only files, their board cards, linked tasks, and local trash contents are excluded from cloud transport. Check the save indicators to distinguish device storage, account sync, and folder mirroring.
 
-* ⚡ **Keyboard-first markdown editing**
-* 👀 **Live preview** with:
+Private shares require the owner or a verified invited email. Public shares can be opened through their link. AI context is sent to the configured OpenRouter service when you submit a request.
 
-  * GitHub Flavored Markdown (`remark-gfm`)
-  * Math (`remark-math` + `rehype-katex`)
-  * Syntax highlighting (`rehype-highlight`)
-  * Mermaid diagram support
-* 🧭 **Multiple workspace modes**
+**Self-hosted Convex selection is currently unavailable** because custom deployment authentication is not implemented. An old custom URL will not silently select hosted sync. For a self-hosted installation, use the PostgreSQL deployment path below.
 
-  * Editor / Split / Preview
-  * Graph view (backlink-based)
-  * Whiteboard mode
-  * Mind map mode
-* 🗂️ **File + folder organization**
+## Run locally
 
-  * Folder colors and hierarchy support
-  * Pinning, tags, custom note icons/colors
-* 🔎 **Spotlight search**
+### Requirements
 
-  * Search files, folders, features, and text lines
-* ☁️ **Cloud sync**
+- Node.js **22.13 or newer within the Node 22 line**, or Node **24+**, and npm.
+- Convex **or** PostgreSQL for account-backed features.
+- WorkOS application credentials for sign-in and sharing.
+- Optional: an OpenRouter API key for AI.
+- Desktop only: Rust **1.90+** and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system.
 
-  * PostgreSQL + Prisma powered sync
-  * Workspace + tabs synced per authenticated user
-  * Offline-aware syncing/hydration strategy
-* 🔐 **Authentication with WorkOS AuthKit**
-* 🔗 **Shared notes viewer**
-
-  * Public/private share modes with read-only rendering
-* 🖥️ **Desktop support via Tauri**
-
-  * Local filesystem sync (`.md`, `.canvas`, `.mindmap`)
-* 🎨 **Modern UI**
-
-  * shadcn/ui + Radix primitives + Tailwind CSS
-
----
-
-## Tech Stack
-
-* **Framework:** Next.js (App Router)
-* **Language:** TypeScript
-* **UI:** shadcn/ui, Radix UI, Tailwind CSS, Lucide icons
-* **State:** Zustand
-* **Database:** PostgreSQL
-* **ORM:** Prisma
-* **Auth:** WorkOS AuthKit
-* **Desktop:** Tauri (optional target)
-* **Editor/Rendering:** CodeMirror, React Markdown ecosystem, KaTeX, Mermaid, d3-force
-
----
-
-## Project Structure
-
-```txt
-.
-├── prisma/                    # Prisma schema + migrations
-├── src/
-│   ├── app/                  # Next.js app router
-│   ├── components/
-│   │   ├── editor/           # Editor + markdown preview
-│   │   ├── shell/            # Main app shell, views, spotlight, graph, whiteboard
-│   │   └── ui/               # shadcn/radix UI components
-│   └── lib/                  # Store, sync logic, utilities
-├── scripts/                  # Build scripts (including Tauri helpers)
-├── public/
-│   └── app.png               # README preview image
-├── components.json           # shadcn/ui config
-└── package.json
-```
-
----
-
-## Requirements
-
-* **Node.js** 22.13+ (recommended: latest LTS)
-* **npm** (or compatible package manager)
-* A **PostgreSQL** database
-* **WorkOS** app credentials
-* (Optional) **Tauri v2** toolchain and **Rust 1.90+** for desktop builds
-
----
-
-## Environment Variables
-
-Create a `.env.local` file in the project root.
+### Install
 
 ```bash
-# PostgreSQL / Prisma
+git clone https://github.com/pphilfre/markup.git
+cd markup
+npm ci
+npx prisma generate
+```
+
+Create `.env.local` using the values for your chosen backend. Keep credentials out of source control.
+
+### Option A: Convex
+
+```dotenv
+NEXT_PUBLIC_DB_PROVIDER=convex
+NEXT_PUBLIC_CONVEX_URL=https://your-deployment.convex.cloud
+
+WORKOS_CLIENT_ID=client_...
+WORKOS_API_KEY=sk_...
+WORKOS_COOKIE_PASSWORD=your-random-secret-at-least-32-characters
+NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/callback
+
+# Optional
+OPENROUTER_API_KEY=sk-or-...
+```
+
+Run `npx convex dev` to configure a development deployment if you do not already have one. Set `WORKOS_CLIENT_ID` in that Convex deployment to the same client ID used by the web app, then run:
+
+```bash
+npm run dev
+```
+
+This starts the Convex development process and the Next.js development server together. Open [localhost:3000](http://localhost:3000).
+
+### Option B: PostgreSQL
+
+```dotenv
+NEXT_PUBLIC_DB_PROVIDER=postgres
 DATABASE_URL=postgresql://user:password@localhost:5432/markup
 
-# Select "convex" or "postgres"
-NEXT_PUBLIC_DB_PROVIDER=
+WORKOS_CLIENT_ID=client_...
+WORKOS_API_KEY=sk_...
+WORKOS_COOKIE_PASSWORD=your-random-secret-at-least-32-characters
+NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3000/callback
 
-# WorkOS AuthKit
-WORKOS_CLIENT_ID=...
-WORKOS_API_KEY=...
-WORKOS_COOKIE_PASSWORD=...
-NEXT_PUBLIC_WORKOS_REDIRECT_URI=...
+# Optional
+OPENROUTER_API_KEY=sk-or-...
 ```
 
-You may also need additional WorkOS/AuthKit callback/session variables depending on your WorkOS setup.
-If unsure, follow the WorkOS AuthKit for Next.js setup documentation and mirror the values used in your WorkOS dashboard.
+Apply the checked-in database migrations, then start Next.js without the Convex development process:
 
-For Convex, set `WORKOS_CLIENT_ID` on the Convex deployment to the same client ID as the Next.js server. Use the matching WorkOS environment for development, preview and production. Deploy the Convex functions with the matching frontend so signed-in users can sync.
+```bash
+npx prisma migrate deploy
+npm run dev:next
+```
 
-Use the client-specific issuer (`https://api.workos.com/user_management/<client-id>`) for new deployments. If your WorkOS environment uses the legacy issuer (`https://api.workos.com/`), configure its JWT template to include an `aud` claim matching `WORKOS_CLIENT_ID`. Both Convex and the bearer-token API require it in legacy mode.
+Open [localhost:3000](http://localhost:3000). Use `npx prisma migrate dev` only when developing a new database migration.
 
-To keep private note invitations working, add the following claims to the WorkOS environment's JWT template and preserve any existing claims. Invitees need a verified email address and a refreshed WorkOS session. [WorkOS JWT template documentation](https://workos.com/docs/authkit/jwt-templates)
+### Configure WorkOS
+
+Register the callback URL in your WorkOS environment and use matching credentials across the frontend, API, and Convex deployment. New Convex deployments use the issuer `https://api.workos.com/user_management/<client-id>`. Environments using the legacy issuer `https://api.workos.com/` must include an `aud` claim matching `WORKOS_CLIENT_ID`.
+
+For private note invitations, preserve existing JWT template claims and add:
 
 ```jsonc
 {
@@ -160,159 +122,94 @@ To keep private note invitations working, add the following claims to the WorkOS
 }
 ```
 
----
+Invitees need a verified email address and a refreshed session. See the [WorkOS JWT template documentation](https://workos.com/docs/authkit/jwt-templates).
 
-## Getting Started
+## Develop and validate
 
-1. **Install dependencies**
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Run Next.js and Convex development processes together. |
+| `npm run dev:next` | Run only Next.js; use this for PostgreSQL. |
+| `npm test` | Run the local regression suite. |
+| `npm run typecheck` | Check TypeScript without emitting files. |
+| `npm run lint` | Run ESLint. |
+| `npm run build` | Generate Prisma and create the production frontend build. |
+| `npm run start` | Serve the production web build. |
+| `npm run build:convex` | Deploy Convex and build the frontend. |
+| `npm run tauri:dev` | Start Convex development and Tauri together. |
+| `npm run tauri:dev:only` | Start Tauri using the configured backend. |
+| `npm run build:tauri` | Prepare the static desktop frontend. |
+| `npm run tauri:build -- --no-bundle` | Compile the desktop executable without installers. |
 
-   ```bash
-   npm install
-   ```
+Tests, type checking, linting, and frontend builds do not deploy a database. `build:convex` explicitly deploys a backend. Native installers and updater signing require the release toolchain and signing secrets.
 
-2. **Generate the Prisma client**
+The PDF worker is generated automatically by the Next.js configuration from the annotator's matching PDF.js dependency. Do not edit or commit `public/pdf.worker.min.mjs`.
 
-   ```bash
-   npx prisma generate
-   ```
+### Repository map
 
-3. **Run database migrations**
-
-   ```bash
-   npx prisma migrate dev
-   ```
-
-4. **Run the development server**
-
-   ```bash
-   npm run dev
-   ```
-
-5. Open the app:
-
-   ```txt
-   http://localhost:3000
-   ```
-
----
-
-## Available Scripts
-
-From `package.json`:
-
-* `npm run dev` – run Next.js development server
-* `npm run build` – build production app
-* `npm run start` – run production Next.js server
-* `npm run lint` – run ESLint
-* `npm run tauri:dev` – run Tauri development build
-* `npm run tauri:build` – build desktop app via Tauri
-* `npm run build:tauri` – run custom Tauri build script
-
----
-
-## Database Model Overview
-
-The database includes key models for:
-
-* **users** – WorkOS identity mapping
-* **tabs** – note/whiteboard/mindmap documents
-* **workspaces** – persisted UI state, settings, folders, open tabs, profile selection
-* **shares** – public/private shared note access
-
-Workspace settings include typography/editor behavior, markdown rendering settings, appearance/theme configuration, and sidebar/editor preferences.
-
----
-
-## Notes on Sync Behavior
-
-* App state is hydrated from PostgreSQL when authenticated.
-* Local edits can continue while offline and are flushed when connectivity returns.
-* In Tauri mode, notes can sync to a local folder with format-aware extensions:
-
-  * `.md`
-  * `.canvas`
-  * `.mindmap`
-
----
-
-## Updating for Contributors
-
-Edit the `version.json` file to the next release version and run:
-
-```bash
-npm run sync-version
+```text
+convex/                    Convex schema, authentication, and backend functions
+prisma/                    PostgreSQL schema and migrations
+src/app/                   Next.js routes, API handlers, and application styles
+src/components/editor/     Markdown source, live editing, and rendering
+src/components/workspace/  Navigation, projects, tasks, and document controls
+src/components/shell/      Dialogs, search, canvases, PDFs, and sharing
+src/lib/                   State, persistence, sync, and domain logic
+src-tauri/                 Desktop application and capabilities
+scripts/                   Development, build, and release helpers
+tests/                     Regression tests
+docs/images/               README screenshots
 ```
 
----
+## Deploy
 
-## Deployment
+### Web and Vercel
 
-### Web
+Choose the backend through `NEXT_PUBLIC_DB_PROVIDER` at build time. Configure account credentials and the matching callback URL for each environment.
 
-The repository sets Vercel's Build Command to `npm run build:vercel`, overriding any dashboard command that wraps `npm run build` in another Convex deployment.
+The repository's Vercel entry point is `npm run build:vercel`:
 
-- `npm run build` builds the frontend only (Prisma generation and Next.js).
-- `npm run build:convex` explicitly deploys Convex and builds the frontend once.
-- `npm run build:docker` remains the frontend-only Docker build alias.
+| Deployment | Behaviour |
+| --- | --- |
+| Production with a production `CONVEX_DEPLOY_KEY` | Deploy Convex and build the frontend once. |
+| Preview with a preview `CONVEX_DEPLOY_KEY` | Create an isolated preview backend and build once. |
+| Preview with an existing Convex URL or production key | Build against the existing backend without deploying backend changes. An explicit URL takes precedence. |
+| PostgreSQL | Build the frontend without running Convex. Configure the database and migrations separately. |
 
-Vercel's entry point selects the backend workflow:
+Keep production keys scoped to Production. A frontend-only preview uses the existing backend's functions and data. See [Convex preview deployment setup](https://docs.convex.dev/production/hosting/vercel#preview-deployments) for isolated backends.
 
-| Environment | Configuration | Behaviour |
-| --- | --- | --- |
-| Production / Convex | Production `CONVEX_DEPLOY_KEY` | Deploy the backend and build once. |
-| Preview / Convex | Preview `CONVEX_DEPLOY_KEY` | Create an isolated preview backend and build once. |
-| Preview / Convex | Existing `NEXT_PUBLIC_CONVEX_URL` or production deploy key | Build against the existing backend without deploying backend changes. An explicit URL takes precedence; a standard cloud URL can otherwise be derived from the production key's public deployment name. |
-| PostgreSQL | `NEXT_PUBLIC_DB_PROVIDER=postgres` | Build without running Convex; configure the database, migrations, and account environment separately. |
-
-Scope production keys to Vercel's Production environment. For isolated PR previews, configure a [Convex Preview Deploy Key](https://docs.convex.dev/production/hosting/vercel#preview-deployments) in Vercel's Preview environment. A frontend-only preview uses the existing backend's functions and data; backend changes require a separate backend deployment or an isolated preview key. Merging to Vercel's production branch runs the production workflow, including the Convex deployment.
-
-### Desktop
-
-Download the Windows x64 or Apple silicon installer from [GitHub Releases](https://github.com/pphilfre/markup/releases).
-
-To build locally after setting up the Rust and Tauri toolchain:
-
-```bash
-npm ci
-npm run tauri:build -- --no-bundle
-```
-
-Pushing a version tag runs the installer workflow. Signed updater artifacts use the repository's release signing secrets.
+For PostgreSQL upgrades, run `npx prisma migrate deploy`, generate the Prisma client, and deploy the web build. For Convex upgrades, deploy the updated schema and functions with the matching WorkOS environment before distributing the new frontend.
 
 ### Docker
 
-Pull the versioned image from GitHub Container Registry or build it locally:
+The included Compose setup runs PostgreSQL and the web app. Put your WorkOS values in `.env`, use a callback URL reachable at the exposed application address, and start it with:
 
 ```bash
-docker pull ghcr.io/pphilfre/markup:1.2.0
-docker build -t markup:1.2.0 .
+docker compose up -d --build
 ```
 
-The tagged image supports Linux amd64 and arm64. Configure the database and application environment before starting the container.
+The default Compose port is **3001**: open [localhost:3001](http://localhost:3001) and configure `NEXT_PUBLIC_WORKOS_REDIRECT_URI=http://localhost:3001/callback` and `NEXT_PUBLIC_SITE_URL=http://localhost:3001` for local use. Change the example database password before deploying beyond your own machine. The entrypoint applies database migrations at startup.
 
-### Docker Updates
-
-The Docker build can check for newer releases and surface an in-app notification.
-When an update is available, pull the latest image (or rebuild) and restart the container.
-
-You can customize the update check URLs by setting these build args:
+To build an image directly:
 
 ```bash
-NEXT_PUBLIC_DOCKER_UPDATE_URL=https://raw.githubusercontent.com/pphilfre/markup/main/version.json
-NEXT_PUBLIC_DOCKER_UPDATE_DOCS_URL=https://github.com/pphilfre/markup#docker-updates
+docker build -t markup:local .
 ```
 
----
+Published images are available in [GitHub Container Registry](https://github.com/pphilfre/markup/pkgs/container/markup); use an existing published tag. In-app update notices do not update a running container: pull or rebuild the image and recreate the container.
 
-## License
+### Desktop
 
-[Apache License 2.0](https://github.com/pphilfre/markup/blob/main/LICENSE)
+Download a published installer from [GitHub Releases](https://github.com/pphilfre/markup/releases), or use the desktop commands above after installing the native toolchain. Set `NEXT_PUBLIC_API_URL` when a desktop build should use a backend other than the default hosted API. Public configuration is embedded at build time.
 
----
+Pushing a version tag starts the desktop installer and Docker release workflows. To prepare a version change, edit `version.json` and run `npm run sync-version`.
 
-## Credits
+## Upgrading existing workspaces
 
-Built by **Freddie Philpot**
+The first project migration saves an untouched IndexedDB backup under `markup-backup-before-projects-v1`. Existing document IDs are retained; legacy board content is migrated into shared task records. Unreadable board content is preserved for recovery instead of being replaced with an empty board.
 
-* GitHub: [https://github.com/pphilfre](https://github.com/pphilfre)
-* Website: [https://freddiephilpot.dev](https://freddiephilpot.dev)
+Export important work before upgrading, and deploy the matching backend changes before distributing the frontend. Device history and browser backups stay on that device.
+
+## License and credits
+
+[Apache License 2.0](LICENSE). Built by [Freddie Philpot](https://freddiephilpot.dev) · [GitHub](https://github.com/pphilfre).
