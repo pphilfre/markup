@@ -1457,6 +1457,12 @@ function AppearanceSection({
           onChange={(v) => update({ compactMode: v })}
         />
         <ToggleRow
+          label="File tree only"
+          description="Hide the account, workspace switcher, and main destinations. You can also change this in the file tree menu."
+          checked={settings.fileTreeOnly}
+          onChange={(fileTreeOnly) => update({ fileTreeOnly })}
+        />
+        <ToggleRow
           label="Show icons in sidebar"
           description="Display icons next to sidebar items"
           checked={settings.showIconsInSidebar}

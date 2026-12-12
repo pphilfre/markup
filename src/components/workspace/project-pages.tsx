@@ -17,6 +17,7 @@ import {
   Search,
   Trash2,
   FileType,
+  Upload,
 } from "lucide-react";
 import {
   getTabWorkspaceId,
@@ -122,7 +123,7 @@ export function CreateMenu({
               );
             },
           )}
-          <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => requestWorkspaceImport(); }}>Import files</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => requestWorkspaceImport(); }}><Upload size={15} /> Import files</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuSub>
             <DropdownMenuSubTrigger><FileText size={15} /> Note templates</DropdownMenuSubTrigger>
@@ -413,7 +414,7 @@ export function DocumentRows({
                 <DropdownMenuItem onClick={() => open(tab.id)}>
                   Open document
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => pin(tab.id)}>
+                <DropdownMenuItem variant={tab.pinned ? "destructive" : "default"} onClick={() => pin(tab.id)}>
                   {tab.pinned ? "Remove from favourites" : "Add to favourites"}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -433,7 +434,7 @@ export function DocumentRows({
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                 )}
-                {project?.archivedAt && <DropdownMenuItem onSelect={() => assign(tab.id, null)}>Remove from project</DropdownMenuItem>}
+                {project?.archivedAt && <DropdownMenuItem variant="destructive" onSelect={() => assign(tab.id, null)}>Remove from project</DropdownMenuItem>}
                 <DropdownMenuItem
                   variant="destructive"
                   onClick={() => remove(tab.id)}

@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { CalendarDays, CheckSquare, FileText, Image as ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +11,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
 import { NOTE_TEMPLATES, type NoteTemplateId, useEditorStore } from "@/lib/store";
 
 const TEMPLATE_ICONS: Record<NoteTemplateId, typeof FileText> = {
@@ -29,11 +27,7 @@ export function NewFileTemplateDialog() {
   const promptForTemplateOnNewFile = useEditorStore((s) => s.settings.promptForTemplateOnNewFile);
   const updateSettings = useEditorStore((s) => s.updateSettings);
 
-  const [selectedTemplate, setSelectedTemplate] = useState<NoteTemplateId>("blank");
-  const cancel = () => {
-    setSelectedTemplate("blank");
-    closeTemplateDialog();
-  };
+  const cancel = () => closeTemplateDialog();
 
   return (
     <Dialog
@@ -42,28 +36,30 @@ export function NewFileTemplateDialog() {
         if (!nextOpen) cancel();
       }}
     >
-      <DialogContent className="workflow-dialog">
+      <DialogContent className="workflow-dialog new-note-dialog">
         <DialogHeader>
           <DialogTitle>New note</DialogTitle>
-          <DialogDescription className="sr-only">
-            Choose a template, then create your note.
+          <DialogDescription>
+            Start writing, or give your note a head start.
           </DialogDescription>
         </DialogHeader>
 
         <div className="workflow-dialog-body popup-form">
+          <button type="button" className="new-note-blank" onClick={() => createTabFromTemplate("blank")}>
+            <FileText size={21} aria-hidden /><span><strong>Blank note</strong><small>Start with a clean page</small></span>
+          </button>
+          <p className="text-xs text-muted-foreground">Or start from a template</p>
           <div className="popup-preset-list" role="group" aria-label="Note templates">
-            {NOTE_TEMPLATES.map((template) => {
+            {NOTE_TEMPLATES.filter((template) => template.id !== "blank").map((template) => {
               const Icon = TEMPLATE_ICONS[template.id];
-              const active = selectedTemplate === template.id;
               return (
                 <button
                   key={template.id}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => setSelectedTemplate(template.id)}
+                  onClick={() => createTabFromTemplate(template.id)}
                   className="popup-preset-row"
                 >
-                  <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                  <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-foreground">{template.label}</p>
                     <p className="text-xs text-muted-foreground">{template.description}</p>
@@ -86,12 +82,7 @@ export function NewFileTemplateDialog() {
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={cancel}>Cancel</Button>
-          <Button onClick={() => {
-            createTabFromTemplate(selectedTemplate);
-            setSelectedTemplate("blank");
-          }}>
-            {selectedTemplate === "blank" ? "Create blank note" : "Create note"}
-          </Button>
+
         </DialogFooter>
       </DialogContent>
     </Dialog>

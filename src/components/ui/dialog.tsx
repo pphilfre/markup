@@ -65,7 +65,7 @@ function DialogContent({
         data-placement={placement}
         className={cn(
           "fixed z-50 overflow-y-auto overscroll-contain border bg-popover text-popover-foreground outline-none",
-          placement === "center" && "top-1/2 left-1/2 grid w-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] max-h-[calc(100dvh-1.5rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 sm:max-w-lg sm:p-5",
+          placement === "center" && "top-1/2 left-1/2 grid w-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] max-h-[calc(100dvh-1.5rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg p-4 sm:max-w-lg sm:p-5",
           className
         )}
         {...props}
@@ -74,7 +74,7 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="absolute top-2.5 right-2.5 z-10 grid size-9 place-items-center rounded-md bg-popover text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:top-3 sm:right-3 [&_svg]:size-4"
+            className="absolute top-2.5 right-2.5 z-10 grid size-9 place-items-center rounded-md bg-popover text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:top-2 sm:right-2 [&_svg]:size-4"
           >
             <XIcon />
             <span className="sr-only">Close</span>
@@ -89,7 +89,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex min-w-0 flex-col gap-1 text-start", className)}
+      className={cn("flex min-w-0 flex-col gap-1 pe-8 text-start", className)}
       {...props}
     />
   )

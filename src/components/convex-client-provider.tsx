@@ -118,9 +118,11 @@ export function DesktopSessionNotice() {
   const [error, setError] = useState(false);
   if (!desktopSessionEnded && !temporarilyUnavailable) return null;
   return (
-    <div role="status" className="fixed bottom-4 left-1/2 z-40 flex max-w-[90vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border bg-card px-4 py-2 text-xs shadow-lg">
-      <span>{temporarilyUnavailable ? "Account connection is temporarily unavailable." : error ? "Could not start sign-in. Please try again." : "Your desktop session ended. Sign in again to resume sync."}</span>
-      <button type="button" className="font-medium underline" onClick={() => {
+    <div role="status" className="desktop-session-notice">
+      <div><strong>{temporarilyUnavailable ? "Sync is paused" : "Sign in to resume sync"}</strong>
+        <p>{temporarilyUnavailable ? "Account connection is temporarily unavailable." : error ? "Could not start sign-in. Please try again." : "Your session ended. Reconnect your account to continue syncing."}</p>
+      </div>
+      <button type="button" onClick={() => {
         setError(false);
         if (temporarilyUnavailable) { window.dispatchEvent(new Event("markup-retry-auth")); return; }
         void signIn(() => window.location.reload()).catch(() => setError(true));

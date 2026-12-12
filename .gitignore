@@ -43,3 +43,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Generated from the PDF annotator's matching PDF.js dependency by Next config
+/public/pdf.worker.min.mjs

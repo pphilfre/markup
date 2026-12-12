@@ -46,6 +46,7 @@ import {
   icons,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SetupSteps } from "@/components/ui/setup-steps";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -257,7 +258,7 @@ function ColorPicker({
   return (
     <Popover open={open} onOpenChange={setOpen} modal={modal}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent aria-label="Folder color" align="start" className="w-auto p-2" onPointerDownOutside={(e) => { if (modal) e.preventDefault(); }}>
+      <PopoverContent aria-label="Folder color" align="start" className="w-auto p-2">
         <div className="grid grid-cols-5 gap-1.5">
           {FOLDER_PALETTE.map((c) => (
             <button
@@ -510,7 +511,6 @@ function FolderItem({
   };
   const deleteTab = useEditorStore((s) => s.deleteTab);
   const moveTabToFolder = useEditorStore((s) => s.moveTabToFolder);
-  const moveTabToWorkspace = useEditorStore((s) => s.moveTabToWorkspace);
   const reorderFolder = useEditorStore((s) => s.reorderFolder);
   const activeTabId = useEditorStore((s) => s.viewMode === "graph" ? null : s.activeTabId);
 
@@ -793,7 +793,7 @@ function FileItemQuickActions({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem onClick={() => togglePin(tab.id)}>
+          <DropdownMenuItem variant={tab.pinned ? "destructive" : "default"} onClick={() => togglePin(tab.id)}>
             <PinToggleMenuLabel pinned={tab.pinned} />
           </DropdownMenuItem>
           <DropdownMenuItem onClick={onStartRename}>
@@ -911,7 +911,7 @@ function FileItemContextPanel({
 
   return (
     <ContextMenuContent aria-label={tab.title + " actions"}>
-      <ContextMenuItem onSelect={() => togglePin(tab.id)}><PinToggleMenuLabel pinned={tab.pinned} /></ContextMenuItem>
+      <ContextMenuItem variant={tab.pinned ? "destructive" : "default"} onSelect={() => togglePin(tab.id)}><PinToggleMenuLabel pinned={tab.pinned} /></ContextMenuItem>
       <ContextMenuItem onSelect={onStartRename}><Pencil /> Rename</ContextMenuItem>
       <IconPickerPopover tab={tab}>
         <ContextMenuItem onSelect={(event) => event.preventDefault()}><Palette /> Change icon</ContextMenuItem>
@@ -950,7 +950,7 @@ function FileItemContextPanel({
                   ))}
                 </ContextMenuRadioGroup>
                 <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => removeTag(tab.id, tagName)}><X /> Remove tag</ContextMenuItem>
+                <ContextMenuItem variant="destructive" onSelect={() => removeTag(tab.id, tagName)}><X /> Remove tag</ContextMenuItem>
               </ContextMenuSubContent>
             </ContextMenuSub>
           ))}
@@ -1218,6 +1218,8 @@ interface WorkspaceDraft {
   accentColor: string;
   compactMode: boolean;
   spellCheck: boolean;
+  fileTreeOnly: boolean;
+  showFileExtensions: boolean;
 }
 
 /** Convert workspace draft form state into the persisted settings shape. */
@@ -1229,6 +1231,8 @@ function toWorkspaceSettingsPartial(draft: WorkspaceDraft): Partial<WorkspaceSet
     accentColor: draft.accentColor,
     compactMode: draft.compactMode,
     spellCheck: draft.spellCheck,
+    fileTreeOnly: draft.fileTreeOnly,
+    showFileExtensions: draft.showFileExtensions,
   };
 }
 
@@ -1238,7 +1242,9 @@ function WorkspaceSettingsForm({
   profiles,
   onChange,
   allowCopy,
+  section = 0,
 }: {
+  section?: number;
   draft: WorkspaceDraft;
   profiles: { id: string; name: string }[];
   onChange: (next: WorkspaceDraft) => void;
@@ -1246,6 +1252,7 @@ function WorkspaceSettingsForm({
 }) {
   return (
     <div className="space-y-4">
+      {section === 0 && <>
       <label className="block space-y-1.5">
         <span className="text-sm text-muted-foreground">Workspace name</span>
         <input
@@ -1282,9 +1289,18 @@ function WorkspaceSettingsForm({
           <select
             aria-label="Duplicate settings from"
             value={draft.copyFromProfileId}
-            onChange={(event) => onChange({ ...draft, copyFromProfileId: event.target.value })}
+            onChange={(event) => {
+              const copyFromProfileId = event.target.value;
+              const source = useEditorStore.getState().workspaceSettings[copyFromProfileId];
+              onChange({ ...draft, ...(source ? {
+                themeMode: source.themeMode, fontSize: source.fontSize, lineHeight: source.lineHeight,
+                accentColor: source.accentColor, compactMode: source.compactMode, spellCheck: source.spellCheck,
+                fileTreeOnly: source.fileTreeOnly, showFileExtensions: source.showFileExtensions,
+              } : {}), copyFromProfileId });
+            }}
             className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
           >
+            <option value="">Use chosen preferences</option>
             {profiles.map((profile) => (
               <option key={profile.id} value={profile.id}>{profile.name}</option>
             ))}
@@ -1292,6 +1308,8 @@ function WorkspaceSettingsForm({
         </div>
       )}
 
+      </>}
+      {section === 1 && <>
       <div className="space-y-2">
         <p className="text-xs text-muted-foreground">Theme</p>
         <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme">
@@ -1315,6 +1333,31 @@ function WorkspaceSettingsForm({
         </div>
       </div>
 
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted-foreground">Accent color</p>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Accent color">
+          {TAG_PALETTE.map((color) => (
+            <button
+              key={color}
+              type="button"
+              aria-label={`Accent color ${color}`}
+              aria-pressed={draft.accentColor === color}
+              onClick={() => onChange({ ...draft, accentColor: color })}
+              className={cn(
+                "h-6 w-6 rounded-full border-2 transition-transform hover:scale-110",
+                draft.accentColor === color ? "border-foreground" : "border-transparent"
+              )}
+              style={{ background: color }}
+            />
+          ))}
+        </div>
+      </div>
+
+      </>}
+      {section === 2 && <>
+      <div className="setup-preview">
+        <p style={{ fontSize: draft.fontSize, lineHeight: draft.lineHeight }}>A little room to think. Adjust the text below until writing feels comfortable.</p>
+      </div>
       <div className="space-y-2">
         <p className="text-xs text-muted-foreground">Font size ({draft.fontSize}px)</p>
         <input
@@ -1344,26 +1387,6 @@ function WorkspaceSettingsForm({
         />
       </div>
 
-      <div className="space-y-1.5">
-        <p className="text-xs text-muted-foreground">Accent color</p>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Accent color">
-          {TAG_PALETTE.map((color) => (
-            <button
-              key={color}
-              type="button"
-              aria-label={`Accent color ${color}`}
-              aria-pressed={draft.accentColor === color}
-              onClick={() => onChange({ ...draft, accentColor: color })}
-              className={cn(
-                "h-6 w-6 rounded-full border-2 transition-transform hover:scale-110",
-                draft.accentColor === color ? "border-foreground" : "border-transparent"
-              )}
-              style={{ background: color }}
-            />
-          ))}
-        </div>
-      </div>
-
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -1388,6 +1411,18 @@ function WorkspaceSettingsForm({
           Spell Check
         </button>
       </div>
+      <div className="space-y-2 border-t border-border pt-3">
+        <button type="button" className="setup-toggle" role="switch" aria-checked={draft.fileTreeOnly}
+          onClick={() => onChange({ ...draft, fileTreeOnly: !draft.fileTreeOnly })}>
+          <span><strong>File tree only</strong><small>Hide account, workspace switcher, and destination links.</small></span>
+          <span aria-hidden>{draft.fileTreeOnly ? "On" : "Off"}</span>
+        </button>
+        <button type="button" className="setup-toggle" role="switch" aria-checked={draft.showFileExtensions}
+          onClick={() => onChange({ ...draft, showFileExtensions: !draft.showFileExtensions })}>
+          <span>Show file extensions</span><span aria-hidden>{draft.showFileExtensions ? "On" : "Off"}</span>
+        </button>
+      </div>
+      </>}
     </div>
   );
 }
@@ -1409,6 +1444,7 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
   const WorkspaceIcon = active?.preset ? PRESET_ICON_BY_ID[active.preset] : Box;
   const [createOpen, setCreateOpen] = useState(false);
   const [createStep, setCreateStep] = useState(0);
+  const [editStep, setEditStep] = useState(0);
   const [editWorkspaceId, setEditWorkspaceId] = useState<string | null>(null);
 
   const buildDraft = useCallback((profileId: string, fallbackName: string, preset: WorkspacePresetId): WorkspaceDraft => {
@@ -1418,13 +1454,15 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
       name: fallbackName,
       color: presetDefaults?.color ?? "#7c3aed",
       preset,
-      copyFromProfileId: profileId,
+      copyFromProfileId: "",
       themeMode: sourceSettings?.themeMode ?? "dark",
       fontSize: sourceSettings?.fontSize ?? 14,
       lineHeight: sourceSettings?.lineHeight ?? 1.7,
       accentColor: sourceSettings?.accentColor ?? "#7c3aed",
       compactMode: sourceSettings?.compactMode ?? false,
       spellCheck: sourceSettings?.spellCheck ?? true,
+      fileTreeOnly: sourceSettings?.fileTreeOnly ?? false,
+      showFileExtensions: sourceSettings?.showFileExtensions ?? true,
     };
   }, [workspaceSettings]);
 
@@ -1443,18 +1481,21 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
     const profile = profiles.find((item) => item.id === workspaceId);
     if (!profile) return;
     const settings = workspaceSettings[workspaceId];
+    setEditStep(0);
     setEditWorkspaceId(workspaceId);
     setEditDraft({
       name: profile.name,
       color: profile.color,
       preset: profile.preset,
-      copyFromProfileId: workspaceId,
+      copyFromProfileId: "",
       themeMode: settings?.themeMode ?? "dark",
       fontSize: settings?.fontSize ?? 14,
       lineHeight: settings?.lineHeight ?? 1.7,
       accentColor: settings?.accentColor ?? "#7c3aed",
       compactMode: settings?.compactMode ?? false,
       spellCheck: settings?.spellCheck ?? true,
+      fileTreeOnly: settings?.fileTreeOnly ?? false,
+      showFileExtensions: settings?.showFileExtensions ?? true,
     });
   }, [profiles, workspaceSettings]);
 
@@ -1534,7 +1575,7 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
           </DropdownMenuSub>
           {profiles.length > 1 && (
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger><Trash2 size={16} /> Remove workspace</DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger className="text-destructive"><Trash2 size={16} /> Remove workspace</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 {profiles.map((profile) => (
                   <DropdownMenuItem key={profile.id} variant="destructive" onSelect={() => setRemoveWorkspaceId(profile.id)}>{profile.name}</DropdownMenuItem>
@@ -1565,12 +1606,13 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="workflow-dialog workspace-create-dialog">
           <DialogHeader>
-            <DialogTitle>Create workspace</DialogTitle>
+            <DialogTitle>{["A space for your next idea", "Give it a name", "Make it feel like yours", "Set your writing rhythm"][createStep]}</DialogTitle>
             <DialogDescription>
-              {createStep === 0 ? "Choose a starting preset." : "Name your workspace."}
+              {["Keep work, study, and personal notes in separate spaces. Pick a starting point; you can change everything later.", "Choose a name and colour so this workspace is easy to find.", "Pick a theme and accent. These preferences belong to this workspace.", "Set comfortable text spacing and choose how your editor behaves."][createStep]}
             </DialogDescription>
           </DialogHeader>
 
+          <SetupSteps labels={["Start", "Name", "Appearance", "Writing"]} step={createStep} onChange={setCreateStep} />
           <div className="workflow-dialog-body">
             {createStep === 0 ? (
               <div className="space-y-3">
@@ -1613,6 +1655,7 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
             ) : (
               <WorkspaceSettingsForm
                 draft={createDraft}
+                section={createStep - 1}
                 profiles={profiles}
                 onChange={setCreateDraft}
                 allowCopy
@@ -1622,10 +1665,10 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
 
           <DialogFooter>
             {createStep > 0 && (
-              <Button variant="outline" size="sm" onClick={() => setCreateStep(0)}>Back</Button>
+              <Button variant="outline" size="sm" onClick={() => setCreateStep((step) => step - 1)}>Back</Button>
             )}
-            {createStep === 0 ? (
-              <Button size="sm" onClick={() => setCreateStep(1)}>Next</Button>
+            {createStep < 3 ? (
+              <Button size="sm" onClick={() => setCreateStep((step) => step + 1)}>Continue</Button>
             ) : (
               <Button size="sm" onClick={submitCreate}>Create workspace</Button>
             )}
@@ -1642,15 +1685,16 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
           }
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="workflow-dialog workspace-create-dialog">
           <DialogHeader>
-            <DialogTitle>Workspace settings</DialogTitle>
-            <DialogDescription className="sr-only">Edit preferences for this workspace.</DialogDescription>
+            <DialogTitle>{editDraft?.name || "Workspace"} settings</DialogTitle>
+            <DialogDescription>{["A name, a colour, and a starting point for your space.", "Choose a look that helps you focus.", "Make the editor comfortable for the way you write."][editStep]}</DialogDescription>
           </DialogHeader>
 
+          <SetupSteps labels={["Workspace", "Appearance", "Writing"]} step={editStep} onChange={setEditStep} allowJump />
           {editDraft && (
-            <div className="space-y-4">
-              <div className="space-y-1.5">
+            <div className="workflow-dialog-body space-y-4">
+              {editStep === 0 && <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">Preset</label>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {WORKSPACE_PRESETS.map((preset) => {
@@ -1683,9 +1727,10 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
                     );
                   })}
                 </div>
-              </div>
+              </div>}
 
               <WorkspaceSettingsForm
+                section={editStep}
                 draft={editDraft}
                 profiles={profiles.filter((profile) => profile.id !== editWorkspaceId)}
                 onChange={setEditDraft}
@@ -1705,8 +1750,14 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
             >
               Cancel
             </Button>
+            <Button variant="ghost" size="sm" onClick={() => {
+              const id = editWorkspaceId;
+              submitEdit();
+              if (id) switchProfile(id);
+              document.dispatchEvent(new CustomEvent("open-settings", { detail: { open: true, section: "appearance" } }));
+            }}>All settings</Button>
             <Button size="sm" onClick={submitEdit}>
-              Save Workspace
+              Save changes
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1936,6 +1987,7 @@ function FileTreeToolbar({
 
 /** Tag filter panel and active-tag chips shown above the tree. */
 function FileTreeTagFilterPanel({
+  onEdit,
   tagFilterOpen,
   allTags,
   activeTagFilters,
@@ -1943,6 +1995,7 @@ function FileTreeTagFilterPanel({
   toggleTagFilter,
   getTagColor,
 }: {
+  onEdit: () => void;
   tagFilterOpen: boolean;
   allTags: string[];
   activeTagFilters: Set<string>;
@@ -1954,9 +2007,9 @@ function FileTreeTagFilterPanel({
     <>
       {tagFilterOpen && allTags.length === 0 && <p className="file-tree-empty">No tags to filter by</p>}
       {tagFilterOpen && allTags.length > 0 && (
-        <div className="px-2 py-1.5 border-b border-border/50 bg-muted/30">
+        <div className="file-tree-tag-panel">
           <div className="flex items-center justify-between mb-1">
-            <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Filter by Tags</p>
+            <p className="text-xs font-medium text-muted-foreground">Filter by tag</p>
             {activeTagFilters.size > 0 && (
               <button
                 onClick={clearTagFilters}
@@ -1971,8 +2024,9 @@ function FileTreeTagFilterPanel({
               <button
                 key={tag}
                 onClick={() => toggleTagFilter(tag)}
+                aria-pressed={activeTagFilters.has(tag)}
                 className={cn(
-                  "rounded-sm px-1.5 py-0.5 text-[10px] border transition-colors",
+                  "file-tree-tag-chip border transition-colors",
                   activeTagFilters.has(tag)
                     ? "border-transparent font-medium"
                     : "border-border text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -1995,7 +2049,7 @@ function FileTreeTagFilterPanel({
 
       {!tagFilterOpen && activeTagFilters.size > 0 && (
         <div className="flex items-start gap-2 px-2 py-1.5 text-muted-foreground">
-          <Filter className="mt-1.5 size-3 shrink-0" aria-hidden />
+          <button className="workspace-icon-button" aria-label="Edit tag filters" onClick={onEdit}><Filter size={15} aria-hidden /></button>
           <div className="flex min-w-0 flex-1 flex-wrap gap-1">
             {Array.from(activeTagFilters).map((tag) => (
               <span
@@ -2184,8 +2238,6 @@ function LocalFilesDrawer({
   activeTabId,
   switchTab,
   syncLocalTabToOnline,
-  profiles,
-  moveTabToWorkspace,
   hideMd,
 }: {
   localDrawerOpen: boolean;
@@ -2197,8 +2249,6 @@ function LocalFilesDrawer({
   activeTabId: string | null;
   switchTab: (id: string) => void;
   syncLocalTabToOnline: (id: string) => void;
-  profiles: { id: string; name: string; color: string }[];
-  moveTabToWorkspace: (tabId: string, workspaceId: string) => void;
   hideMd: boolean;
 }) {
   return (
@@ -2233,66 +2283,17 @@ function LocalFilesDrawer({
             ) : (
               [...localTabs]
                 .sort((a, b) => a.title.localeCompare(b.title))
-                .map((tab) => {
-                  const LocalTabIcon = getTabIcon(tab);
-                  return (
-                    <div
-                      key={`local-${tab.id}`}
-                      className={cn(
-                        "group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/50 transition-colors",
-                        tab.id === activeTabId && "bg-accent text-accent-foreground"
-                      )}
-                    >
-                      <button
-                        onClick={() => switchTab(tab.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
-                      >
-                        <LocalTabIcon className="h-3.5 w-3.5 shrink-0" style={tab.iconColor ? { color: tab.iconColor } : undefined} />
-                        <span className="truncate">{hideMd ? tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "") : tab.title}</span>
-                      </button>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              syncLocalTabToOnline(tab.id);
-                            }}
-                          >
-                            <CloudUpload className="h-3.5 w-3.5" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="left">Sync to Online</TooltipContent>
-                      </Tooltip>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="min-w-[170px]">
-                          {profiles.map((profile) => (
-                            <DropdownMenuItem
-                              key={profile.id}
-                              onClick={() => moveTabToWorkspace(tab.id, profile.id)}
-                              className={cn(profile.id === getTabWorkspaceId(tab) && "bg-accent")}
-                            >
-                              <span className="h-2.5 w-2.5 rounded-full" style={{ background: profile.color }} />
-                              <span className="truncate">Move to {profile.name}</span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  );
-                })
+                .map((tab) => (
+                  <div key={`local-${tab.id}`} className="local-file-entry">
+                    <FileItem tab={tab} isActive={tab.id === activeTabId}
+                      onSwitch={() => switchTab(tab.id)}
+                      onClose={() => useEditorStore.getState().deleteTab(tab.id)}
+                      hideMd={hideMd} mobile={mobile} />
+                    <button className="workspace-icon-button local-file-sync"
+                      aria-label={`Sync ${tab.title} to cloud`} title="Sync to cloud"
+                      onClick={() => syncLocalTabToOnline(tab.id)}><CloudUpload size={15} /></button>
+                  </div>
+                ))
             )}
           </div>
         </div>
@@ -2341,11 +2342,9 @@ export function FileTree({
   const deleteTab = useEditorStore((s) => s.deleteTab);
   const syncLocalTabToOnline = useEditorStore((s) => s.syncLocalTabToOnline);
   const moveTabToFolder = useEditorStore((s) => s.moveTabToFolder);
-  const moveTabToWorkspace = useEditorStore((s) => s.moveTabToWorkspace);
   const moveFolderToParent = useEditorStore((s) => s.moveFolderToParent);
   const activeTabId = useEditorStore((s) => s.activeTabId);
   const visibleTabId = useEditorStore((s) => s.viewMode === "graph" ? null : s.activeTabId);
-  const profiles = useEditorStore((s) => s.profiles);
   const hideMd = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
   const tagColors = useEditorStore((s) => s.tagColors);
 
@@ -2395,7 +2394,7 @@ export function FileTree({
   const pendingLocalDrawerHeightRef = useRef(localDrawerHeight);
   const [mobileDraggedTabId, setMobileDraggedTabId] = useState<string | null>(null);
 
-  const allTags = useMemo(() => [...new Set(onlineTabs.flatMap((tab) => tab.tags))].sort(), [onlineTabs]);
+  const allTags = useMemo(() => [...new Set([...onlineTabs, ...localTabs].flatMap((tab) => tab.tags))].sort(), [onlineTabs, localTabs]);
   const activeTagFilters = useMemo(() => new Set(allTags.filter((tag) => tagFilters.has(tag))), [allTags, tagFilters]);
 
   const toggleTagFilter = useCallback((tag: string) => {
@@ -2701,6 +2700,7 @@ export function FileTree({
 
       <div id={itemsId} className={cn("file-tree-items flex min-h-0 flex-1 flex-col", embedded && "navigator-files")} hidden={!itemsExpanded}>
       <FileTreeTagFilterPanel
+        onEdit={() => setTagFilterOpen(true)}
         tagFilterOpen={tagFilterOpen}
         allTags={allTags}
         activeTagFilters={activeTagFilters}
@@ -2740,15 +2740,13 @@ export function FileTree({
         <LocalFilesDrawer
           localDrawerOpen={localDrawerOpen}
           setLocalDrawerOpen={setLocalDrawerOpen}
-          localTabs={localTabs}
+          localTabs={localTabs.filter(tabPassesFilter)}
           mobile={mobile}
           onLocalDrawerResizeMouseDown={onLocalDrawerResizeMouseDown}
           localDrawerHeight={localDrawerHeight}
           activeTabId={visibleTabId}
           switchTab={switchTab}
           syncLocalTabToOnline={syncLocalTabToOnline}
-          profiles={profiles}
-          moveTabToWorkspace={moveTabToWorkspace}
           hideMd={hideMd}
         />
       )}

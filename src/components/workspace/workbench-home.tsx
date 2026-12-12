@@ -97,9 +97,7 @@ export function WorkbenchHome({
     .slice(0, 5);
   return (
     <div className="workspace-page workbench-home">
-      <div className="workbench-page-title">
-        <h1>Home</h1>
-      </div>
+      <h1 className="sr-only">Home</h1>
       <CaptureTypes />
       <div className="home-content-grid">
         <div>

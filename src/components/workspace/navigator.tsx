@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import {
   Check, ChevronDown, ChevronRight, Clock3, FileText, FileType, Folder, FolderOpen, FolderPlus,
-  GitBranch, Home, Inbox, KanbanSquare, LogIn, LogOut, MoreHorizontal, Network, PenTool, Plus, SquareCheck, Trash2, X,
+  GitBranch, Home, Inbox, KanbanSquare, LogIn, LogOut, MoreHorizontal, Network, PenTool, Plus, SquareCheck, Trash2, Upload, X,
 } from "lucide-react";
 import { FileItem, FileTree, ProfileSelector } from "@/components/shell/file-tree";
 import { getTabWorkspaceId, useEditorStore } from "@/lib/store";
@@ -13,7 +13,7 @@ import { useAuthState } from "@/components/convex-client-provider";
 import { signIn, signOut } from "@/lib/tauri";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
-  DropdownMenuLabel,
+  DropdownMenuLabel, DropdownMenuCheckboxItem,
   DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -52,6 +52,7 @@ export function Navigator({
   const navigation = useEditorStore((s) => s.navigation);
   const navigate = useEditorStore((s) => s.navigate);
   const showIcons = useEditorStore((s) => s.settings.showIconsInSidebar);
+  const treeOnly = useEditorStore((s) => s.settings.fileTreeOnly);
   const iconTheme = useEditorStore((s) => s.settings.iconTheme);
   const hideExtensions = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
   const { isAuthenticated, user } = useAuthState();
@@ -91,7 +92,7 @@ export function Navigator({
     setFolderDraft("");
   };
   return (
-    <aside className="markup-navigator" data-hide-navigation-icons={!showIcons || undefined} data-icon-theme={iconTheme} aria-label="Workspace navigation">
+    <aside className="markup-navigator" data-tree-only={treeOnly || undefined} data-hide-navigation-icons={!showIcons || undefined} data-icon-theme={iconTheme} aria-label="Workspace navigation">
       <div className="navigator-brand">
         <div className="markup-wordmark">
           <span className="markup-symbol" aria-hidden="true">M</span>
@@ -131,7 +132,7 @@ export function Navigator({
       </div>
       <div className="navigator-space-switcher"><ProfileSelector onWorkspaceChanged={onNavigate} /></div>
       <div className="navigator-scroll">
-      <nav className="navigator-destinations" aria-label="Main destinations">
+      {!treeOnly && <nav className="navigator-destinations" aria-label="Main destinations">
         {mainDestinations.map(({ page, label, Icon, shortcut }) => (
           <button key={page} aria-keyshortcuts={shortcut ?? undefined} onClick={() => go(page)} aria-current={!activeTabId && mode !== "graph" && navigation.page === page ? "page" : undefined}>
             <Icon size={17} aria-hidden />
@@ -140,8 +141,8 @@ export function Navigator({
             {shortcut && <kbd aria-hidden title={shortcut}>{shortcut.replace("+Shift+", "+⇧")}</kbd>}
           </button>
         ))}
-      </nav>
-      {favourites.length > 0 && <details className="navigator-favourites" open>
+      </nav>}
+      {!treeOnly && favourites.length > 0 && <details className="navigator-favourites" open>
         <summary><ChevronDown size={14} aria-hidden /> <span>Favourites</span></summary>
         <div className="navigator-favourites-list">
           {favourites.map((tab) => (
@@ -179,7 +180,7 @@ export function Navigator({
             <span>{scope?.name ?? "Workspace files"}</span>
           </button>
           <button className="workspace-icon-button" aria-label="New note in sidebar" title="New note" onClick={() => { useEditorStore.getState().requestCreateTab(scope?.folderId); onNavigate?.(); }}><FileText size={16} /></button>
-          <button className="workspace-icon-button" aria-label="Import from device" title="Import from device" onClick={() => requestWorkspaceImport({ folderId: scope?.folderId })}><FileType size={16} /></button>
+          <button className="workspace-icon-button" aria-label="Import from device" title="Import from device" onClick={() => requestWorkspaceImport({ folderId: scope?.folderId })}><Upload size={16} /></button>
           <button ref={folderTrigger} className="workspace-icon-button" title="New folder" aria-label="New folder" onClick={openFolderDraft}><FolderPlus size={16} /></button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -202,6 +203,10 @@ export function Navigator({
               <DropdownMenuItem onSelect={onCreateProject}><Folder /> New project</DropdownMenuItem>
               <DropdownMenuSeparator />
               {treeOptions}
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={treeOnly} onCheckedChange={(fileTreeOnly) => useEditorStore.getState().updateSettings({ fileTreeOnly })}>
+                File tree only
+              </DropdownMenuCheckboxItem>
               {projects.length > 0 && (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger><FolderOpen /> Show files from</DropdownMenuSubTrigger>

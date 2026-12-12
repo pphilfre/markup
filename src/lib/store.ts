@@ -229,6 +229,7 @@ export interface Settings {
   sidebarWidth: number; // px
   compactMode: boolean;
   showIconsInSidebar: boolean;
+  fileTreeOnly: boolean;
   showFileExtensions: boolean;
   iconTheme: "default" | "minimal" | "colorful";
   promptForTemplateOnNewFile: boolean;
@@ -281,6 +282,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 44,
   compactMode: false,
   showIconsInSidebar: true,
+  fileTreeOnly: false,
   showFileExtensions: true,
   iconTheme: "default",
   promptForTemplateOnNewFile: false,
@@ -291,7 +293,7 @@ export const DEFAULT_SETTINGS: Settings = {
   checkboxStyle: "default",
   customFontFamily: null,
   // Panel sizes
-  fileTreeWidth: 300,
+  fileTreeWidth: 264,
   splitRatio: 0.5,
 };
 

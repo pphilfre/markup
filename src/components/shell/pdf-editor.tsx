@@ -24,12 +24,7 @@ const PdfAnnotator = dynamic<PdfAnnotatorProps>(
     const worker = (globalThis as typeof globalThis & {
       pdfjsLib?: { GlobalWorkerOptions?: { workerSrc: string } };
     }).pdfjsLib?.GlobalWorkerOptions;
-    const encodedWorker = "data:text/javascript;base64,";
-    if (worker?.workerSrc.startsWith(encodedWorker)) {
-      // The annotator bundles its matching worker. Use a blob URL allowed by the app's CSP.
-      const bytes = fromBase64(worker.workerSrc.slice(encodedWorker.length));
-      worker.workerSrc = URL.createObjectURL(new Blob([toArrayBuffer(bytes)], { type: "text/javascript" }));
-    }
+    if (worker) worker.workerSrc = "/pdf.worker.min.mjs";
     return mod.PdfAnnotator;
   },
   { ssr: false, loading: () => (

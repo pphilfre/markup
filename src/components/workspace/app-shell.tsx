@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, List, Menu, PanelLeft, PanelRight, Pencil, Search, Sparkles, SquareX, Star, X, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, List, Menu, PanelLeft, PanelRight, Pencil, Search, Sparkles, SquareX, Star, X, Settings } from "lucide-react";
+import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { getTabWorkspaceId, useEditorStore, type Tab } from "@/lib/store";
 import { titleWithoutExtension } from "@/lib/projects";
 import { requestWorkspaceImport } from "@/lib/workspace-file-import";
@@ -37,6 +38,7 @@ import {
 const destinations = { home: "Home", files: "Files", recent: "Recent", tasks: "Tasks", unfiled: "Inbox", trash: "Trash", overview: "Project", notes: "Notes", resources: "Resources" };
 
 export function AppShell() {
+  const history = useNavigationHistory();
   const [newProject, setNewProject] = useState(false),
     [navigationOpen, setNavigationOpen] = useState(false);
   const [fileScopes, setFileScopes] = useState<Record<string, string>>({});
@@ -231,6 +233,10 @@ export function AppShell() {
           >
             <Menu size={19} />
           </button>}
+          <div className="workbench-history" role="group" aria-label="Navigation history">
+            <button className="workspace-icon-button" aria-label="Go back" title="Go back (Alt+Left)" aria-keyshortcuts="Alt+ArrowLeft" disabled={!history.back} onClick={() => history.move("back")}><ArrowLeft size={17} /></button>
+            <button className="workspace-icon-button" aria-label="Go forward" title="Go forward (Alt+Right)" aria-keyshortcuts="Alt+ArrowRight" disabled={!history.forward} onClick={() => history.move("forward")}><ArrowRight size={17} /></button>
+          </div>
           <nav className="workbench-location" aria-label="Breadcrumb">
             {((currentProject && !projectOverview && mode !== "graph") || openFolder || parentFolders.length > 0) && (
             <div className="breadcrumb-ancestors">
@@ -610,7 +616,7 @@ function DocumentTab({ tab, active, tabStop, panelId, location, editing, onRenam
       onRename();
     }}>
       <ContextMenuItem onSelect={() => { menuRename.current = true; }}><Pencil size={15} /> Rename document</ContextMenuItem>
-      <ContextMenuItem onSelect={() => useEditorStore.getState().togglePin(tab.id)}>
+      <ContextMenuItem variant={tab.pinned ? "destructive" : "default"} onSelect={() => useEditorStore.getState().togglePin(tab.id)}>
         <Star size={15} /> {tab.pinned ? "Remove from favourites" : "Add to favourites"}
       </ContextMenuItem>
       <ContextMenuSeparator />

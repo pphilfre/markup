@@ -1394,15 +1394,8 @@
   .task-due {
     font-size: 10px;
   }
-  .task-view-tools .workspace-search-field {
-    order: 3;
-    flex-basis: 100%;
-  }
   .completed-filter {
     margin-left: auto;
-  }
-  .task-view-tools > .workspace-select {
-    max-width: 125px;
   }
   .document-formatting .formatting-actions {
     gap: 0;
