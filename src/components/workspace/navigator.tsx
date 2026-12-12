@@ -60,6 +60,8 @@ export function Navigator({
   const initials = accountName.split(/[\s@]+/).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase();
   const [filesExpanded, setFilesExpanded] = useState(true);
   const [folderDraft, setFolderDraft] = useState<string | null>(null);
+  const [draftWorkspace, setDraftWorkspace] = useState(workspaceId);
+  if (draftWorkspace !== workspaceId) { setDraftWorkspace(workspaceId); setFolderDraft(null); }
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const filesToggle = useRef<HTMLButtonElement>(null);
   const filesId = useId();
@@ -147,7 +149,7 @@ export function Navigator({
               key={tab.id}
               favourite
               tab={tab}
-              isActive={false}
+              isActive={activeTabId === tab.id && mode !== "graph"}
               onSwitch={() => { useEditorStore.getState().openTab(tab.id); onNavigate?.(); }}
               onClose={() => useEditorStore.getState().deleteTab(tab.id)}
               hideMd={hideExtensions}

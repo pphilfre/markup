@@ -1547,8 +1547,14 @@ function editInlineSelection(
   if (!inlineSelection || !inlineTextarea || !tab) return;
   const { start, from, to } = inlineSelection;
   const value = inlineTextarea.value;
-  const end = start + value.length;
-  if (tab.content.slice(start, end) !== value) return;
+  let end = start;
+  let normalized = "";
+  while (end < tab.content.length && normalized.length < value.length) {
+    const char = tab.content[end++];
+    if (char === "\r" && tab.content[end] === "\n") end++;
+    normalized += char === "\r" ? "\n" : char;
+  }
+  if (normalized !== value) return;
   const [replacement, nextFrom, nextTo] = edit(value, from, to);
   state.updateContent(tab.id, tab.content.slice(0, start) + replacement + tab.content.slice(end));
   requestAnimationFrame(() => {

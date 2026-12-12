@@ -1385,6 +1385,9 @@ export function WhiteboardView({ tabId }: { tabId: string }) {
       if (!cur) return;
 
       if (gestureTool.current === "select") {
+        const anchor = elements.find((element) => element.id === cur.id && element.selected);
+        if (!anchor) { currentElementRef.current = null; drawingRef.current = false; return; }
+        if (snap(cp.x - dragOffsetRef.current.x) === anchor.x && snap(cp.y - dragOffsetRef.current.y) === anchor.y) return;
         if (!groupMoved.current) {
           if (Math.hypot(cp.x - dragOffsetRef.current.x - cur.x, cp.y - dragOffsetRef.current.y - cur.y) * zoom <= 3) return;
           groupMoved.current = true;
@@ -1446,10 +1449,11 @@ export function WhiteboardView({ tabId }: { tabId: string }) {
         }),
       );
     },
-    [moveSelection, pan, pushUndo, zoom, snap],
+    [elements, moveSelection, pan, pushUndo, zoom, snap],
   );
 
   const framePointer = useFramePointer(handlePointerMove, activeTool === "pen");
+  const gesturePointer = useRef<number | null>(null);
 
   const handlePointerUp = useCallback((event: ReactPointerEvent<HTMLCanvasElement>, cancelled = false) => {
     if (isPanningRef.current) {
@@ -1690,16 +1694,22 @@ export function WhiteboardView({ tabId }: { tabId: string }) {
             tabIndex={0}
             aria-label="Whiteboard canvas"
             className={cn("absolute inset-0", cursorClass)}
-            onPointerDown={handlePointerDown}
-            onPointerMove={(event) => { if (event.isPrimary) framePointer.push(event); }}
+            onPointerDown={(event) => {
+              if (gesturePointer.current !== null || !event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
+              gesturePointer.current = event.pointerId;
+              handlePointerDown(event);
+            }}
+            onPointerMove={(event) => { if (gesturePointer.current === event.pointerId || (gesturePointer.current === null && event.isPrimary)) framePointer.push(event); }}
             onPointerUp={(event) => {
-              if (!event.isPrimary) return;
+              if (gesturePointer.current !== event.pointerId) return;
               framePointer.flush();
+              gesturePointer.current = null;
               handlePointerUp(event);
             }}
             onPointerCancel={(event) => {
-              if (!event.isPrimary) return;
+              if (gesturePointer.current !== event.pointerId) return;
               framePointer.flush();
+              gesturePointer.current = null;
               handlePointerUp(event, true);
             }}
             style={{ touchAction: "none" }}

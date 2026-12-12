@@ -7,7 +7,7 @@ import "pdfjs-annotation-extension-for-react/style";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuthState } from "@/components/convex-client-provider";
-import { useDbMutation, useDbQuery } from "@/lib/db-hooks";
+import { useDbMutation, useDbQueryStatus } from "@/lib/db-hooks";
 import { useEditorStore } from "@/lib/store";
 import { useLayoutSize } from "@/lib/use-layout-size";
 import { cn } from "@/lib/utils";
@@ -134,7 +134,7 @@ export function PdfEditorView() {
 
   const generateUploadUrl = useDbMutation("pdfFiles.generateUploadUrl");
   const upsertPdfFile = useDbMutation("pdfFiles.upsert");
-  const remoteFileUrl = useDbQuery(
+  const { data: remoteFileUrl, error: fileUrlError, retry: retryFileUrl } = useDbQueryStatus(
     "pdfFiles.getFileUrl",
     userId && activeTabId ? { userId, tabId: activeTabId } : "skip"
   );
@@ -535,9 +535,9 @@ export function PdfEditorView() {
     return undefined;
   }, [remotePdfData, tabData.dataBase64, tabData.source]);
   const hasPdf = Boolean(pdfData && pdfData.length > 0);
-  const waitingForPdf = isLoadingRemotePdf || (needsRemoteFile && (isLoadingAuth || (!!userId && remoteFileUrl === undefined)));
+  const waitingForPdf = isLoadingRemotePdf || (needsRemoteFile && (isLoadingAuth || (!!userId && remoteFileUrl === undefined && !fileUrlError)));
   const needsSignIn = needsRemoteFile && !userId;
-  const downloadFailed = needsRemoteFile && !!remoteFileUrl && !!remoteError;
+  const downloadFailed = needsRemoteFile && (!!fileUrlError || (!!remoteFileUrl && !!remoteError));
 
   if (!activeTabId) {
     return null;
@@ -569,14 +569,17 @@ export function PdfEditorView() {
                 <p className="text-sm text-muted-foreground">
                   {missingRemoteFile ? "Choose the original PDF to reconnect it and keep your annotations."
                     : needsSignIn ? "This file is stored in your online workspace."
-                    : downloadFailed ? remoteError
+                    : downloadFailed ? (fileUrlError ? "Could not look up the online PDF. Retry or choose the original file." : remoteError)
                     : "Choose a PDF to start annotating."}
                 </p>
               </div>
               {needsSignIn ? (
                 <Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button>
               ) : downloadFailed ? (
-                <Button onClick={() => setRemoteRetry((attempt) => attempt + 1)}>Retry download</Button>
+                <div className="flex gap-2">
+                  <Button onClick={() => { retryFileUrl(); setRemoteRetry((attempt) => attempt + 1); }}>Retry download</Button>
+                  <Button variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}>Choose original PDF</Button>
+                </div>
               ) : (
                 <Button onClick={() => inputRef.current?.click()} disabled={busy} className="gap-1.5">
                   {busy ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Upload className="h-4 w-4" />}

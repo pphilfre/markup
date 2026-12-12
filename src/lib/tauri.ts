@@ -21,6 +21,18 @@ const DEPLOYED_URL = "https://markup.freddiephilpot.dev";
 const DESKTOP_TOKEN_KEY = "desktop_token";
 const DESKTOP_USER_KEY = "desktop_user";
 let desktopSessionEnded = false;
+const desktopSessionListeners = new Set<(ended: boolean) => void>();
+
+/** Observe session termination even when it is detected outside the auth provider. */
+export function subscribeDesktopSession(listener: (ended: boolean) => void) {
+  desktopSessionListeners.add(listener);
+  return () => { desktopSessionListeners.delete(listener); };
+}
+
+function publishDesktopSession(ended: boolean) {
+  desktopSessionEnded = ended;
+  desktopSessionListeners.forEach((listener) => listener(ended));
+}
 
 export interface DesktopUser {
   id: string;
@@ -35,6 +47,7 @@ interface AuthTokenResponse {
   sessionId: string | null;
   user: DesktopUser | null;
   desktopSessionEnded?: boolean;
+  temporarilyUnavailable?: boolean;
 }
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -84,7 +97,6 @@ export function getDesktopUser(): DesktopUser | null {
 
 export function storeDesktopSession(token: string, user?: DesktopUser | null): void {
   if (typeof window === "undefined") return;
-  desktopSessionEnded = false;
   sessionStorage.setItem(DESKTOP_TOKEN_KEY, token);
   localStorage.setItem(DESKTOP_TOKEN_KEY, token);
   if (user) {
@@ -92,6 +104,7 @@ export function storeDesktopSession(token: string, user?: DesktopUser | null): v
     sessionStorage.setItem(DESKTOP_USER_KEY, encoded);
     localStorage.setItem(DESKTOP_USER_KEY, encoded);
   }
+  publishDesktopSession(false);
 }
 
 export function clearDesktopSession(): void {
@@ -112,7 +125,7 @@ export async function getClientAuthToken(): Promise<AuthTokenResponse> {
     // A delayed response must not clear a newer sign-in.
     if (getDesktopToken() === desktopToken) {
       clearDesktopSession();
-      desktopSessionEnded = true;
+      publishDesktopSession(true);
     }
     return { accessToken: null, sessionId: null, user: null, desktopSessionEnded };
   };
@@ -130,6 +143,7 @@ export async function getClientAuthToken(): Promise<AuthTokenResponse> {
     const res = await fetch(`${apiBase()}/api/auth/token`, {
       credentials: "include",
       headers,
+      signal: AbortSignal.timeout(12_000),
     });
 
     if (res.ok) {
@@ -138,7 +152,7 @@ export async function getClientAuthToken(): Promise<AuthTokenResponse> {
       const user = data.user ?? (token ? userFromToken(token) : null);
       const sessionId = data.sessionId ?? null;
 
-      if (isTauri() && token) {
+      if (isTauri() && token && getDesktopToken() === desktopToken) {
         storeDesktopSession(token, user);
       }
 
@@ -149,11 +163,14 @@ export async function getClientAuthToken(): Promise<AuthTokenResponse> {
       };
     }
     if (desktopToken && res.status === 401) return endDesktopSession();
+    if (!desktopToken && res.status === 401) return { accessToken: null, sessionId: null, user: null };
   } catch {
     // Desktop fallback below.
   }
 
   if (desktopToken) {
+    if (typeof expiresAt === "number" && expiresAt * 1000 <= Date.now()) return endDesktopSession();
+    if (getDesktopToken() !== desktopToken) return { accessToken: null, sessionId: null, user: null };
     return {
       accessToken: desktopToken,
       sessionId: typeof desktopPayload?.sid === "string" ? desktopPayload.sid : null,
@@ -161,7 +178,7 @@ export async function getClientAuthToken(): Promise<AuthTokenResponse> {
     };
   }
 
-  return { accessToken: null, sessionId: null, user: null, desktopSessionEnded };
+  return { accessToken: null, sessionId: null, user: null, desktopSessionEnded, temporarilyUnavailable: !desktopSessionEnded };
 }
 
 /**

@@ -133,7 +133,8 @@ export function FirstRunDialog() {
                   onClick={() => { setServerMode("online"); setServerError(false); }}>
                   <Cloud size={17} /> <span>Hosted cloud</span>
                 </button>
-                <button type="button" className="popup-preset-row" aria-pressed={serverMode === "local"}
+                <button type="button" className="popup-preset-row" aria-pressed={serverMode === "local"} disabled
+                  title="Custom deployment authentication is not yet supported"
                   onClick={() => setServerMode("local")}>
                   <Server size={17} /> <span>Self-hosted Convex</span>
                 </button>
@@ -145,7 +146,7 @@ export function FirstRunDialog() {
                     onChange={(event) => { setLocalUrlInput(event.currentTarget.value); setServerError(false); }}
                     placeholder="https://convex.example.com" className="popup-native-select"
                     aria-invalid={serverError} aria-describedby={serverError ? "tutorial-server-error" : undefined} />
-                  {serverError && <p className="popup-error" id="tutorial-server-error" role="alert">Enter a valid HTTP or HTTPS deployment URL.</p>}
+                  {serverError && <p className="popup-error" id="tutorial-server-error" role="alert">Self-hosted authentication is not supported yet. Select Hosted cloud to continue.</p>}
                 </div>
               )}
             </div>
@@ -295,10 +296,11 @@ export function FirstRunDialog() {
             ) : <Button variant="ghost" size="sm" onClick={markComplete}>Skip</Button>}
             {step < stepCount - 1 ? (
               <Button size="sm" onClick={() => {
-                if (step === 0 && serverMode === "local" && !normalizeConvexServerUrl(localUrlInput)) {
+                if (step === 0 && serverMode === "local") {
                   setServerError(true);
                   return;
                 }
+                if (step === 0) useEditorStore.setState({ serverMode });
                 setStep((value) => value + 1);
               }}>Next <ChevronRight /></Button>
             ) : <Button size="sm" onClick={finish}>Done</Button>}

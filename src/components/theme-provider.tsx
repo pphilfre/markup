@@ -305,6 +305,14 @@ export function applyThemeModeToDocument(
   Object.entries(customThemeColors ?? {}).forEach(([key, val]) => {
     if (val && colorKeyMap[key]) root.style.setProperty(colorKeyMap[key], val);
   });
+  const primary = root.style.getPropertyValue("--primary");
+  if (!customThemeColors?.primaryForeground && /^#[0-9a-f]{6}$/i.test(primary)) {
+    const [r, g, b] = [1, 3, 5].map((index) => {
+      const value = parseInt(primary.slice(index, index + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    root.style.setProperty("--primary-foreground", 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000" : "#fff");
+  }
 }
 
 /**

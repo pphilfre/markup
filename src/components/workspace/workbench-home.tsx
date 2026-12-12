@@ -312,7 +312,7 @@ export function ProjectOverviewV2() {
         <section>
           <div className="workspace-section-heading">
             <h2>Files</h2>
-            <button className="workspace-text-button" onClick={() => navigate("files", null, project.folderId)}>
+            <button className="workspace-text-button" onClick={() => navigate("files", project.id)}>
               View files
             </button>
           </div>
@@ -376,6 +376,7 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
     folders = useEditorStore((s) => s.folders),
     workspaceId = useEditorStore((s) => s.activeProfileId);
   const requestedFolderId = useEditorStore((s) => s.navigation.folderId);
+  const projectId = useEditorStore((s) => s.navigation.projectId);
   const navigate = useEditorStore((s) => s.navigate);
   const workspaceFolders = useMemo(
     () => getWorkspaceFolders(folders, data.projects, workspaceId),
@@ -407,12 +408,13 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
     return tabs.filter((tab) =>
       getTabWorkspaceId(tab) === workspaceId &&
       (!folderId || tab.folderId === folderId) &&
+      (!projectId || data.documents[tab.id]?.projectId === projectId) &&
       (!inbox || (!data.documents[tab.id]?.projectId &&
         (!tab.folderId || inboxFolders.has(tab.folderId)))) &&
       (type === "all" || tab.noteType === type) &&
       `${tab.title} ${tab.tags.join(" ")}`.toLowerCase().includes(search),
     );
-  }, [tabs, workspaceId, inbox, data.documents, data.projects, folders, type, search, folderId]);
+  }, [tabs, workspaceId, inbox, data.documents, data.projects, folders, type, search, folderId, projectId]);
   const groups = useMemo(() => {
     const map = new Map<string, typeof docs>();
     for (const tab of docs) {
@@ -571,7 +573,7 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
             event.preventDefault();
             const name = newFolder?.trim();
             if (!name || !selectedIds.length) return;
-            const folder = folders.find((folder) => folder.name === name && !folder.parentId);
+            const folder = workspaceFolders.find((folder) => folder.name === name && !folder.parentId);
             move(folder?.id ?? useEditorStore.getState().createFolder(name), name);
             setNewFolder(null);
           }}>

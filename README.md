@@ -118,7 +118,7 @@ The default backend is Convex; select PostgreSQL with `NEXT_PUBLIC_DB_PROVIDER=p
 
 ## Requirements
 
-* **Node.js** 20.9+ (recommended: latest LTS)
+* **Node.js** 22.13+ (recommended: latest LTS)
 * **npm** (or compatible package manager)
 * A **PostgreSQL** database
 * **WorkOS** app credentials

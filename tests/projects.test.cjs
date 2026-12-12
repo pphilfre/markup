@@ -228,7 +228,7 @@ test("invalid board content is preserved without inventing tasks", () => {
     const tab = { ...board(), content };
     const data = migrateProjectData(emptyProjectData(), [tab]);
     assert.equal(Object.keys(data.tasks).length, 0);
-    assert.ok(data.boards[tab.id].columns.length);
+    assert.equal(data.boards[tab.id], undefined);
     assert.equal(tab.content, content);
   }
 });
@@ -959,4 +959,73 @@ test("moving a board across workspaces updates its shared tasks and clears the o
     useEditorStore.getState().projectData.documents[id].projectId,
     null,
   );
+});
+
+
+test("unreadable remote boards retain their bytes and can recover after correction", () => {
+  const tab = { ...board(), content: "{broken" };
+  const state = { tabs: [], projectData: emptyProjectData(), documentHistory: {} };
+  const { reconcileRemoteProjectState } = require("../src/lib/project-sync.ts");
+  const result = reconcileRemoteProjectState(state, [tab], emptyProjectData());
+  assert.equal(result.tabs[0].content, "{broken");
+  assert.equal(result.projectData.boards[tab.id], undefined);
+  const corrected = reconcileRemoteProjectState(result, [board()], emptyProjectData());
+  assert.ok(corrected.projectData.tasks["board-a:card-1"]);
+});
+
+test("legacy unchecked Done cards and records without IDs survive projection", () => {
+  const tab = { ...board(), content: JSON.stringify({ columns: [
+    { title: "Done", cards: [{ title: "Still unfinished", completed: false }] },
+  ] }) };
+  const first = migrateProjectData(emptyProjectData(), [tab]);
+  const task = Object.values(first.tasks)[0];
+  assert.equal(task.title, "Still unfinished");
+  assert.equal(task.status, "todo");
+  const canonical = serializeBoard(first.boards[tab.id], [task]);
+  const second = migrateProjectData(emptyProjectData(), [{ ...tab, content: canonical }]);
+  assert.equal(Object.values(second.tasks)[0].id, task.id);
+  assert.equal(Object.values(second.tasks)[0].status, "todo");
+});
+
+test("merging a concurrently added card repairs its removed column", () => {
+  const local = migrateProjectData(emptyProjectData(), [board()]);
+  const remote = structuredClone(local);
+  remote.boards["board-a"].columns = remote.boards["board-a"].columns.slice(1);
+  remote.boards["board-a"].updatedAt = 10;
+  const result = mergeProjectData(local, remote);
+  const task = result.tasks["board-a:card-1"];
+  assert.ok(result.boards["board-a"].columns.some((column) => column.id === task.columnId));
+  assert.ok(serializeBoard(result.boards["board-a"], Object.values(result.tasks)).includes(task.title));
+});
+
+test("board-only reordering preserves untouched workspace task positions", () => {
+  resetEditor();
+  const state = useEditorStore.getState();
+  const loose = state.addTask("Loose");
+  state.createKanban();
+  const boardId = useEditorStore.getState().activeTabId;
+  const first = state.addTask("First", { boardId });
+  const second = state.addTask("Second", { boardId });
+  const columnId = useEditorStore.getState().projectData.tasks[first].columnId;
+  state.moveTask(first, [second], { columnId });
+  const tasks = useEditorStore.getState().projectData.tasks;
+  assert.ok(tasks[loose].order < tasks[second].order);
+  assert.ok(tasks[second].order < tasks[first].order);
+});
+
+test("Convex URL validation rejects dotted action hosts and empty delimiters", () => {
+  const { normalizeConvexServerUrl } = require("../src/lib/server-url.ts");
+  for (const url of ["https://demo.convex.site./", "https://demo.convex.site/", "https://example.com/?", "https://example.com/#"]) {
+    assert.equal(normalizeConvexServerUrl(url), null);
+  }
+  assert.equal(normalizeConvexServerUrl(" https://demo.convex.cloud/ "), "https://demo.convex.cloud");
+});
+
+test("live typing preserves code spans and valid ordered-list markers", () => {
+  const { markdownTypingEdit, markdownListBreak } = require("../src/lib/markdown-typing.ts");
+  const settings = { smartQuotes: true, autoPunctuation: true };
+  assert.equal(markdownTypingEdit(settings, "`ab ", "", " ", "cd`"), null);
+  assert.equal(markdownTypingEdit(settings, "Use `x` and ", "", '"').text, "“");
+  assert.equal(markdownListBreak("999999999. item", true, true).prefix, "999999999. ");
+  assert.equal(markdownListBreak("999999998. item", true, true).prefix, "999999999. ");
 });

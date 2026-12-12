@@ -1762,7 +1762,8 @@ function ServerSection() {
   return (
     <form className="space-y-5" noValidate onSubmit={(event) => {
       event.preventDefault();
-      const url = mode === "local" ? normalizeConvexServerUrl(urlInput) : savedUrl;
+      if (mode === "local") { setError("Self-hosted sync requires custom deployment authentication, which is not available in this release."); return; }
+      const url = savedUrl;
       if (url === null) {
         setError("Enter a Convex deployment URL beginning with http:// or https://.");
         return;
@@ -1785,12 +1786,12 @@ function ServerSection() {
           <small>Use Markup’s hosted deployment.</small>
         </label>
         <label>
-          <input type="radio" name="settings-server-mode" checked={mode === "local"} onChange={() => {
+          <input type="radio" name="settings-server-mode" disabled checked={mode === "local"} onChange={() => {
             setMode("local");
             setSaved(false);
           }} />
           <span><Server size={16} aria-hidden="true" /> Self-hosted</span>
-          <small>Use your own Convex deployment.</small>
+          <small>Unavailable until custom deployment authentication is supported.</small>
         </label>
       </fieldset>
       {mode === "local" && (
@@ -1888,7 +1889,7 @@ export function SettingsPanel() {
     importActive.current = true;
     setImportError("");
     setImporting(true);
-    const { workspaceId, folderId, projectId } = destination;
+    const { workspaceId, folderId } = destination;
     try {
       const results = await Promise.allSettled(files.map((file) => readWorkspaceFile(file, workspaceId)));
       const documents: Tab[] = [];
@@ -1902,6 +1903,12 @@ export function SettingsPanel() {
           setImportError("The destination workspace is unavailable. Switch workspaces and try again.");
           return;
         }
+        const current = useEditorStore.getState();
+        if (folderId && !current.folders.some((folder) => folder.id === folderId)) {
+          setImportError("The destination folder was removed. Choose a destination and try again.");
+          return;
+        }
+        const projectId = folderId ? getCaptureContext({ ...current, activeProfileId: workspaceId }, folderId).projectId : null;
         useEditorStore.setState((state) => {
           const target = state.folders.some((folder) => folder.id === folderId) ? folderId! : null;
           const imported = documents.map((item) => ({ ...item, folderId: target }));
@@ -1931,10 +1938,10 @@ export function SettingsPanel() {
   }, []);
   useEffect(() => {
     const request = (event: Event) => {
-      if (importActive.current) return;
+      if (importActive.current) { setImportError("An import is already in progress. Please retry when it finishes."); return; }
       const detail = (event as CustomEvent<WorkspaceImportRequest>).detail;
       const state = useEditorStore.getState();
-      const destination = { workspaceId: state.activeProfileId, ...getCaptureContext(state, detail?.folderId) };
+      const destination = { workspaceId: state.activeProfileId, ...(detail?.folderId === null ? { folderId: undefined, projectId: null } : getCaptureContext(state, detail?.folderId)) };
       if (detail?.files?.length) { void importFiles(detail.files, destination); return; }
       if (!importInput.current) return;
       importDestination.current = destination;

@@ -413,7 +413,13 @@ export function projectSlice(
       ordered.splice(index < 0 ? ordered.length : index, 0, { ...task, status, columnId });
       const tasks = { ...data.tasks };
       const now = Date.now();
-      ordered.forEach((entry, order) => {
+      const affected = new Set(ordered.map((entry) => entry.id));
+      const wider = Object.values(tasks).filter((entry) => !entry.deletedAt && entry.workspaceId === task.workspaceId &&
+        (entry.status === status || affected.has(entry.id)))
+        .sort((a, b) => a.order - b.order || b.createdAt - a.createdAt);
+      let cursor = 0;
+      const reordered = wider.map((entry) => affected.has(entry.id) ? ordered[cursor++] : entry);
+      reordered.forEach((entry, order) => {
         const original = tasks[entry.id];
         if (original.order !== order || original.status !== entry.status || original.columnId !== entry.columnId) {
           tasks[entry.id] = { ...entry, order, updatedAt: Math.max(now, original.updatedAt + 1) };

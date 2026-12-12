@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from "react";
-import { EditorState, Compartment, Transaction } from "@codemirror/state";
+import { Annotation, EditorState, Compartment, Transaction } from "@codemirror/state";
 import { EditorView, ViewUpdate, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, rectangularSelection, highlightWhitespace } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { Prec } from "@codemirror/state";
@@ -15,6 +15,8 @@ import { useEditorStore, type Settings } from "@/lib/store";
 import { markdownListBreak, markdownTypingEdit } from "@/lib/markdown-typing";
 import { darkTheme, darkHighlightStyle, lightTheme, lightHighlightStyle } from "./theme";
 import { EditorContextMenu } from "./context-menu";
+
+const fromStore = Annotation.define<boolean>();
 
 function smartListKeymap(settings: Settings) {
   return Prec.high(keymap.of([{
@@ -77,7 +79,7 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
   const onContentChange = useCallback(
     (tabId: string) =>
       EditorView.updateListener.of((update: ViewUpdate) => {
-        if (update.docChanged) {
+        if (update.docChanged && !update.transactions.every((tr) => tr.annotation(fromStore))) {
           updateContent(tabId, update.state.doc.toString());
         }
       }),
@@ -297,8 +299,9 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
     const view = viewRef.current;
     const id = activeTab?.id;
     if (!view || !id) return;
-    const latest = useEditorStore.getState().tabs.find((tab) => tab.id === id)?.content;
-    if (latest === undefined) return;
+    const stored = useEditorStore.getState().tabs.find((tab) => tab.id === id)?.content;
+    if (stored === undefined) return;
+    const latest = stored.replace(/\r\n?/g, "\n");
     const current = view.state.doc.toString();
     if (latest === current) return;
     let from = 0;
@@ -311,7 +314,7 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
     }
     view.dispatch({
       changes: { from, to, insert: latest.slice(from, newEnd) },
-      annotations: Transaction.addToHistory.of(false),
+      annotations: [Transaction.addToHistory.of(false), fromStore.of(true)],
     });
   }, [activeTab?.content, activeTab?.id]);
 

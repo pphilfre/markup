@@ -245,6 +245,7 @@ export function MarkdownPreview({
   const handleBacklinkClick = useCallback(
     (title: string) => {
       const target = tabs.find((t) => {
+        if ((t.workspaceId ?? "default") !== useEditorStore.getState().activeProfileId) return false;
         const tTitle = normalizeTitle(t.title);
         return tTitle.toLowerCase() === title.toLowerCase() || t.title.toLowerCase() === title.toLowerCase();
       });
@@ -326,9 +327,14 @@ export function MarkdownPreview({
             return <button type="button" disabled={!target} className="text-primary underline underline-offset-2" title={target ? target.title : "This document is not available in this workspace"} onClick={() => { if (target) useEditorStore.getState().openTab(target.id); }}>{children}</button>;
           }
           if (href?.startsWith("#wiki/")) {
-            const title = decodeURIComponent(href.slice("#wiki/".length));
+            let title: string;
+            try { title = decodeURIComponent(href.slice("#wiki/".length)); }
+            catch { return <span aria-disabled="true">{children}</span>; }
+            const available = tabs.some((tab) => (tab.workspaceId ?? "default") === useEditorStore.getState().activeProfileId &&
+              [normalizeTitle(tab.title), tab.title].some((name) => name.toLowerCase() === title.toLowerCase()));
             return (
               <button
+                type="button" disabled={!available}
                 onClick={(e) => { e.preventDefault(); handleBacklinkClick(title); }}
                 className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-sm font-medium transition-colors"
                 style={{ background: "color-mix(in srgb, var(--primary) 10%, transparent)", color: "var(--primary)" }}
@@ -419,7 +425,7 @@ export function MarkdownPreview({
         dd: ({ children, ...props }) => <dd className="ml-4 text-muted-foreground text-sm mt-0.5" {...props}>{children}</dd>,
       };
     },
-    [activeTab, handleBacklinkClick, handleCheckboxToggle, handleExternalLinkClick, liveBlock]
+    [activeTab, tabs, handleBacklinkClick, handleCheckboxToggle, handleExternalLinkClick, liveBlock]
   );
 
   if (!standalone && !activeTab) {

@@ -281,6 +281,7 @@ export function SharedNoteViewer({ shareId, onBack }: SharedNoteViewerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPushedContent = useRef<string | null>(null);
+  const saveRevision = useRef(0);
 
   // Set edit content when note loads
   useEffect(() => {
@@ -306,6 +307,7 @@ export function SharedNoteViewer({ shareId, onBack }: SharedNoteViewerProps) {
 
   const handleContentChange = useCallback(
     (newContent: string) => {
+      const revision = ++saveRevision.current;
       setEditContent(newContent);
       setSaveFailed(false);
       lastPushedContent.current = newContent;
@@ -316,7 +318,7 @@ export function SharedNoteViewer({ shareId, onBack }: SharedNoteViewerProps) {
           content: newContent,
           title: sharedNote?.title ?? "Untitled",
         }).catch(() => {
-          if (lastPushedContent.current === newContent) setSaveFailed(true);
+          if (saveRevision.current === revision) setSaveFailed(true);
         });
       }, 500);
     },

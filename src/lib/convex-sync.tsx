@@ -585,7 +585,7 @@ export function ConvexSync() {
       const onlineTabIdSet = new Set(tabs.map((t) => t.id));
       const requestedTabId = getRequestedTabOverride(onlineTabIdSet);
 
-      const baseRemoteOpenTabIds = workspace.openTabIds?.length
+      const baseRemoteOpenTabIds = workspace.openTabIds !== undefined
         ? workspace.openTabIds.filter((id) => onlineTabIdSet.has(id))
         : tabs.map((t) => t.id);
       const remoteOpenTabIds = requestedTabId
@@ -872,7 +872,7 @@ export function ConvexSync() {
     const currentActiveId = current.activeTabId;
     const activeStillExists = currentActiveId ? onlineTabIdSet.has(currentActiveId) : false;
     // Use remote openTabIds if available, otherwise keep current open tabs that still exist
-    const baseRemoteOpenTabIds = workspace.openTabIds?.length
+    const baseRemoteOpenTabIds = workspace.openTabIds !== undefined
       ? workspace.openTabIds.filter((id) => onlineTabIdSet.has(id))
       : current.openTabIds.filter((id) => onlineTabIdSet.has(id));
     const remoteOpenTabIds = requestedTabId
@@ -921,6 +921,11 @@ export function ConvexSync() {
       },
       profiles: mergedProfiles,
       activeProfileId: nextActiveProfileId,
+      ...(current.activeProfileId !== nextActiveProfileId ? {
+        inactiveWorkspaceTabs: { ...current.inactiveWorkspaceTabs, [current.activeProfileId]: { openTabIds: current.openTabIds, activeTabId: current.activeTabId, viewMode: current.viewMode } },
+        navigation: { page: "home", projectId: null }, selectedTaskId: null, taskDraft: null,
+        newTabTemplateDialogOpen: false, newTabTemplateContext: null,
+      } : {}),
     });
 
     lastPushedTabs.current = incomingTabsKey;

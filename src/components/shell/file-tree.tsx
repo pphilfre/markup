@@ -510,6 +510,7 @@ function FolderItem({
   };
   const deleteTab = useEditorStore((s) => s.deleteTab);
   const moveTabToFolder = useEditorStore((s) => s.moveTabToFolder);
+  const moveTabToWorkspace = useEditorStore((s) => s.moveTabToWorkspace);
   const reorderFolder = useEditorStore((s) => s.reorderFolder);
   const activeTabId = useEditorStore((s) => s.viewMode === "graph" ? null : s.activeTabId);
 
@@ -2334,7 +2335,7 @@ export function FileTree({
   const createWhiteboard = (folderId?: string | null) => createFromTree("whiteboard", folderId);
   const createMindmap = (folderId?: string | null) => createFromTree("mindmap", folderId);
   const createKanban = (folderId?: string | null) => createFromTree("kanban", folderId);
-  const createPdf = (folderId?: string | null) => requestWorkspaceImport({ folderId: folderId ?? undefined, pdfOnly: true });
+  const createPdf = (folderId?: string | null) => requestWorkspaceImport({ folderId: folderId ?? scopeFolder ?? null, pdfOnly: true });
   const selectTab = useEditorStore((s) => s.switchTab);
   const switchTab = useCallback((id: string) => { selectTab(id); onMobileClose?.(); }, [selectTab, onMobileClose]);
   const deleteTab = useEditorStore((s) => s.deleteTab);
@@ -2533,7 +2534,7 @@ export function FileTree({
     e.preventDefault();
     if (e.dataTransfer.files.length) {
       e.stopPropagation();
-      requestWorkspaceImport({ files: Array.from(e.dataTransfer.files), folderId: scopeFolder ?? undefined });
+      requestWorkspaceImport({ files: Array.from(e.dataTransfer.files), folderId: scopeFolder ?? null });
       return;
     }
     const folderId = e.dataTransfer.getData("text/folder-id");
@@ -2542,7 +2543,10 @@ export function FileTree({
       return;
     }
     const tabId = e.dataTransfer.getData("text/tab-id");
-    if (tabId) moveTabToFolder(tabId, scopeFolder ?? null);
+    if (tabId) {
+      if (projectScope) useEditorStore.getState().assignDocument(tabId, projectScope);
+      moveTabToFolder(tabId, scopeFolder ?? null);
+    }
   }
 
   // Uncollapse strip when file tree is closed (desktop only)

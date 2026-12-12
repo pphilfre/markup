@@ -1,7 +1,7 @@
 import type { NoteType, Tab } from "./store";
 
 export const WORKSPACE_IMPORT_EVENT = "workspace-import-files";
-export type WorkspaceImportRequest = { files?: File[]; folderId?: string; pdfOnly?: boolean };
+export type WorkspaceImportRequest = { files?: File[]; folderId?: string | null; pdfOnly?: boolean };
 
 export function requestWorkspaceImport(detail: WorkspaceImportRequest = {}) {
   document.dispatchEvent(new CustomEvent(WORKSPACE_IMPORT_EVENT, { detail }));

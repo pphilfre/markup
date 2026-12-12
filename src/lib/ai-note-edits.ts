@@ -54,5 +54,7 @@ export function readAiNoteProposal(text: string, base: string) {
   if (typeof summary !== "string" || !summary.trim() || !Array.isArray(changes) || changes.length > 12) return null;
   if (!changes.every((change) => change && typeof change.before === "string" && typeof change.after === "string")) return null;
   if (changes.length && !planAiNoteEdit(base, changes)) return null;
-  return { summary: summary.trim().slice(0, 2000), changes: changes as AiNoteChange[] };
+  const normalized = (changes as AiNoteChange[]).map((change) => ({ ...change, after: change.after.replace(/\r\n?/g, "\n") }));
+  if (normalized.length && !planAiNoteEdit(base, normalized)) return null;
+  return { summary: summary.trim().slice(0, 2000), changes: normalized };
 }

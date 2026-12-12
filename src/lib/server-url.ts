@@ -4,8 +4,8 @@ export function normalizeConvexServerUrl(value: string): string | null {
   try {
     const url = new URL(input);
     if (
-      url.username || url.password || url.search || url.hash ||
-      url.hostname.endsWith(".convex.site")
+      url.username || url.password || input.includes("?") || input.includes("#") ||
+      url.hostname.replace(/\.$/, "").endsWith(".convex.site")
     ) return null;
     return url.href.replace(/\/+$/, "");
   } catch {

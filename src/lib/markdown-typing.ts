@@ -16,11 +16,15 @@ export function markdownTypingEdit(
   }
   if (selected) return null;
 
+  const ticks = before.match(/(?<!\\)`+/g) ?? [];
+  let openTicks = 0;
+  for (const run of ticks) { if (!openTicks) openTicks = run.length; else if (run.length === openTicks) openTicks = 0; }
+  if (openTicks || /\]\([^)]*$/.test(before)) return null;
   if (settings.autoPunctuation && key === " " && /[A-Za-z0-9\])"'] $/.test(before)) {
     return { back: 1, text: ". ", cursor: 2 };
   }
   // Leave Markdown prefixes, code spans and link destinations alone.
-  if (/(?:^|[^\\])`[^`]*$/.test(before) || /\]\([^)]*$/.test(before)) return null;
+
   if (settings.smartQuotes && (key === '"' || key === "'") && !before.endsWith("\\")) {
     const closing = /[^\s([{]$/.test(before);
     const text = key === '"' ? (closing ? "”" : "“") : (closing ? "’" : "‘");
@@ -46,9 +50,9 @@ export function markdownTypingEdit(
 
 export function markdownListBreak(line: string, continueList: boolean, formatLists: boolean) {
   if (!continueList) return null;
-  const match = /^(\s*)([-*+]|(\d+)[.)]) (\[[ xX]\] )?/.exec(line);
+  const match = /^(\s*)([-*+]|(\d{1,9})[.)]) (\[[ xX]\] )?/.exec(line);
   if (!match) return null;
   const [prefix, indent, marker, number, checkbox] = match;
-  const next = number !== undefined && formatLists ? Number(number) + 1 + marker.slice(-1) : marker;
+  const next = number !== undefined && formatLists ? Math.min(999999999, Number(number) + 1) + marker.slice(-1) : marker;
   return { empty: line.trim() === prefix.trim(), prefix: indent + next + (checkbox ? " [ ] " : " ") };
 }

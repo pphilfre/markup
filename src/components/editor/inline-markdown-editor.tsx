@@ -4,6 +4,7 @@ import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState,
   type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent,
 } from "react";
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { ExtraProps } from "react-markdown";
 import { useEditorStore } from "@/lib/store";
 import { markdownListBreak, markdownTypingEdit } from "@/lib/markdown-typing";
@@ -25,7 +26,15 @@ const LiveContext = createContext<{
 } | null>(null);
 
 function renderedTextBeforeCaret(event: MouseEvent<HTMLElement>) {
-  const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
+  const position = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+  const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+  if (!caret && position) {
+    const range = document.createRange();
+    if (!event.currentTarget.contains(position.offsetNode)) return;
+    range.setStart(event.currentTarget, 0);
+    range.setEnd(position.offsetNode, position.offset);
+    return range.toString();
+  }
   if (!caret || !event.currentTarget.contains(caret.startContainer)) return;
   const range = document.createRange();
   range.setStart(event.currentTarget, 0);
@@ -132,6 +141,11 @@ function LiveInput({ edit }: { edit: Edit }) {
       event.preventDefault();
     }
     if (edit.kind === "pre") return;
+    let syntax = markdownLanguage.parser.parse(value).resolveInner(from, -1);
+    while (syntax.parent) {
+      if (["FencedCode", "CodeBlock", "InlineCode"].includes(syntax.name)) return;
+      syntax = syntax.parent;
+    }
     const before = value.slice(value.lastIndexOf("\n", from - 1) + 1, from);
     const after = value.slice(to);
     const applyEdit = (back: number, text: string, offset: number) => {
@@ -224,6 +238,11 @@ function LiveDocument({ id, content }: { id: string; content: string }) {
   const settings = useEditorStore((s) => s.settings);
   const [edit, setEdit] = useState<Edit | null>(null);
   const sheet = useRef<HTMLElement>(null);
+  const [expectedContent, setExpectedContent] = useState(content);
+  if (content !== expectedContent) {
+    setExpectedContent(content);
+    if (edit) setEdit(null);
+  }
   const source = edit?.source ?? content;
   useEffect(() => {
     const reset = (event: Event) => {
@@ -246,7 +265,7 @@ function LiveDocument({ id, content }: { id: string; content: string }) {
     const lineShift = afterEdit ? current.slice(0, start).split("\n").length - block.first : 0;
     const value = current.slice(start, end);
     const text = textBeforeCaret?.trimEnd();
-    const fragment = text?.match(/[^\s]+(?:\s+[^\s]+){0,2}$/)?.[0];
+    const fragment = text?.split(/\s+/).slice(-3).join(" ");
     const match = fragment ? value.indexOf(fragment) : -1;
     const lastWord = fragment?.split(/\s+/).at(-1) ?? "";
     const wordMatch = lastWord ? value.indexOf(lastWord) : -1;
@@ -326,13 +345,19 @@ function LiveDocument({ id, content }: { id: string; content: string }) {
               const first = Number(previous?.dataset.liveLine ?? edit.first);
               const start = previous ? edit.source.split("\n").slice(0, first - 1).reduce((sum, line) => sum + line.length + 1, 0) : edit.start - 1;
               if (current[edit.start - 1] !== "\n") return false;
-              useEditorStore.getState().updateContent(id, current.slice(0, edit.start - 1) + current.slice(edit.start));
+              const next = current.slice(0, edit.start - 1) + current.slice(edit.start);
+              setExpectedContent(next);
+              useEditorStore.getState().updateContent(id, next);
               setEdit({ ...edit, first, start, kind: previous?.dataset.liveKind ?? edit.kind, anchor: edit.start - 1 - start });
               return true;
             },
             change: (value) => {
               if (!edit) return;
-              useEditorStore.getState().updateContent(id, content.slice(0, edit.start) + value + content.slice(content.length - edit.tail));
+              const current = useEditorStore.getState().tabs.find((tab) => tab.id === id)?.content;
+              if (current !== expectedContent) { setEdit(null); return; }
+              const next = content.slice(0, edit.start) + value + content.slice(content.length - edit.tail);
+              setExpectedContent(next);
+              useEditorStore.getState().updateContent(id, next);
             },
           }}>
             <MarkdownPreview content={source} liveBlock={LiveBlock} />

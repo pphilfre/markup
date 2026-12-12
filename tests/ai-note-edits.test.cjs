@@ -43,3 +43,10 @@ test("model output must contain a valid proposal or an explicit no-change respon
   const response = "```json\n" + JSON.stringify({ summary: "Update", changes: [{ before: "note", after: "new" }] }) + "\n```";
   assert.equal(readAiNoteProposal(response, "note").changes[0].after, "new");
 });
+
+
+test("AI replacements use the same line endings for review, apply and undo", () => {
+  const proposal = readAiNoteProposal(JSON.stringify({ summary: "Expand", changes: [{ before: "A", after: "B\r\nC" }] }), "A");
+  assert.equal(proposal.changes[0].after, "B\nC");
+  assert.equal(planAiNoteEdit("A", proposal.changes).content, "B\nC");
+});

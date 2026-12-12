@@ -47,8 +47,8 @@ export function SelectionToolbar() {
       } else if (inlineSelection && inlineTextarea && inlineTextarea === document.activeElement && inlineSelection.from !== inlineSelection.to) {
         const rect = inlineTextarea.getBoundingClientRect();
         const pane = inlineTextarea.closest(".markdown-live-scroll")?.getBoundingClientRect();
-        setPosition(pane && rect.top >= pane.top && rect.top < pane.bottom
-          ? getToolbarPosition(rect.left + 108, rect.top, rect.bottom)
+        setPosition(pane && rect.bottom > pane.top && rect.top < pane.bottom
+          ? getToolbarPosition(rect.left + 108, Math.max(rect.top, pane.top), Math.min(rect.bottom, pane.bottom))
           : null);
       } else {
         setPosition(null);

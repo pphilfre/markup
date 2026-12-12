@@ -27,7 +27,8 @@ function syncMarkdownScroll(preview: HTMLElement, origin: "editor" | "preview") 
     const line = Number(block.dataset.sourceLine);
     if (line <= 1 || line > view.state.doc.lines) continue;
     const sourceTop = view.lineBlockAt(view.state.doc.line(line).from).top + view.documentPadding.top;
-    const renderedTop = block.getBoundingClientRect().top - viewportTop + preview.scrollTop;
+    const scale = preview.getBoundingClientRect().height / preview.offsetHeight || 1;
+    const renderedTop = (block.getBoundingClientRect().top - viewportTop) / scale + preview.scrollTop;
     const last = anchors[anchors.length - 1];
     if (sourceTop > last.editor && renderedTop > last.preview && sourceTop < editorMax && renderedTop < previewMax) {
       anchors.push({ editor: sourceTop, preview: renderedTop });

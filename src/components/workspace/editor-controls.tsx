@@ -35,7 +35,10 @@ export function EditorControls() {
     const live = [...document.querySelectorAll<HTMLElement>(".markdown-live-scroll")].find((element) => element.clientWidth > 0);
     if (!live) return;
     live.dispatchEvent(new Event("focus-live-markdown"));
-    requestAnimationFrame(action);
+    const tabId = state.activeTabId;
+    requestAnimationFrame(() => {
+      if (useEditorStore.getState().activeTabId === tabId) action();
+    });
   };
   const runMenuCommand = (action: () => void) => {
     ranCommand.current = true;

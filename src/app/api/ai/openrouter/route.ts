@@ -85,17 +85,9 @@ function getApiKey(): string | null {
 async function readProviderPayload(res: Response): Promise<unknown> {
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
-    try {
-      return await res.json();
-    } catch {
-      return null;
-    }
+    return await res.json();
   }
-  try {
-    return await res.text();
-  } catch {
-    return null;
-  }
+  return await res.text();
 }
 
 function mapModels(payload: unknown): OpenRouterModel[] {

@@ -250,7 +250,20 @@ export function mergeProjectData(
         ) || null,
     };
   }
-  return next;
+  return repairBoardColumns(next);
+}
+
+/** Keep concurrently added cards visible when another device removed their column. */
+function repairBoardColumns(data: ProjectData): ProjectData {
+  let tasks = data.tasks;
+  for (const task of Object.values(tasks)) {
+    const board = task.boardId ? data.boards[task.boardId] : undefined;
+    if (!board || !board.columns.length || board.columns.some((column) => column.id === task.columnId)) continue;
+    const column = board.columns.find((column) => column.status === task.status) ?? board.columns[0];
+    if (tasks === data.tasks) tasks = { ...tasks };
+    tasks[task.id] = { ...task, columnId: column.id };
+  }
+  return tasks === data.tasks ? data : { ...data, tasks };
 }
 export function titleWithoutExtension(title: string) {
   return title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "");
@@ -293,13 +306,18 @@ export function migrateProjectData(
         ...next,
         documents: { ...next.documents, [tab.id]: defaultDocumentMeta(tab.id) },
       };
-    if (tab.noteType !== "kanban" || next.boards[tab.id]) continue;
-    const raw: Record<string, unknown> & { columns: unknown[] } =
-      parseBoardContent(tab.content) ?? { columns: [] };
+    if (tab.noteType !== "kanban") continue;
+    const raw = parseBoardContent(tab.content);
+    if (!raw) continue;
+    if (next.boards[tab.id]) {
+      if (raw.version !== 2) next = applyBoardContent(next, tab);
+      continue;
+    }
     const columns: BoardColumn[] = [];
     const tasks: Record<string, ProjectTask> = {};
     for (const [index, column] of raw.columns.entries()) {
-      if (!isRecord(column) || typeof column.id !== "string") continue;
+      if (!isRecord(column)) continue;
+      const columnId = typeof column.id === "string" ? column.id : `legacy-column-${index}`;
       const title =
         typeof column.title === "string" ? column.title : "Untitled column";
       const status: TaskStatus =
@@ -313,7 +331,7 @@ export function migrateProjectData(
               ? "todo"
               : "in-progress";
       columns.push({
-        id: column.id,
+        id: columnId,
         title,
         status,
         color: typeof column.color === "string" ? column.color : "#3559c7",
@@ -323,9 +341,9 @@ export function migrateProjectData(
         ? column.cards
         : []
       ).entries()) {
-        if (!isRecord(card) || typeof card.id !== "string") continue;
+        if (!isRecord(card)) continue;
         // Scope legacy IDs to their document: copied/imported boards can reuse card IDs.
-        const id = `${tab.id}:${card.id}`;
+        const id = `${tab.id}:${typeof card.id === "string" ? card.id : `legacy-card-${index}-${order}`}`;
         tasks[id] = {
           id,
           workspaceId: tab.workspaceId ?? "default",
@@ -341,10 +359,10 @@ export function migrateProjectData(
           labels: Array.isArray(card.labels)
             ? card.labels.filter((x): x is string => typeof x === "string")
             : [],
-          status: card.completed ? "done" : status,
+          status: card.status === "todo" || card.status === "in-progress" || card.status === "done" ? card.status : card.completed ? "done" : raw.version !== 2 && card.completed === false && status === "done" ? "todo" : status,
           relatedDocumentIds: [],
           boardId: tab.id,
-          columnId: column.id,
+          columnId,
           order,
           createdAt: typeof card.createdAt === "number" ? card.createdAt : 0,
           updatedAt: 0,
@@ -372,7 +390,7 @@ export function migrateProjectData(
       },
     };
   }
-  return next;
+  return repairBoardColumns(next);
 }
 /** .kanban is an export projection of task records, never another editable task store. */
 export function serializeBoard(
@@ -398,6 +416,7 @@ export function serializeBoard(
           dueDate: task.dueDate,
           priority: task.priority,
           completed: task.status === "done",
+          status: task.status,
           createdAt: task.createdAt,
         })),
     })),

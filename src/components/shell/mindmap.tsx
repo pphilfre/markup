@@ -1233,6 +1233,7 @@ export function MindmapView({ tabId }: { tabId: string }) {
         if (hitTestNode(nodes[i], cp.x, cp.y)) {
           const node = nodes[i];
           if (e.shiftKey) {
+            setConnections((prev) => prev.map((connection) => ({ ...connection, selected: false })));
             setNodes((prev) => prev.map((entry) => entry.id === node.id ? { ...entry, selected: !entry.selected } : entry));
             drawingRef.current = false;
             return;
@@ -1286,8 +1287,8 @@ export function MindmapView({ tabId }: { tabId: string }) {
           const canvas = canvasRef.current;
           if (canvas) {
             const rect = canvas.getBoundingClientRect();
-            const sx = e.clientX - rect.left;
-            const sy = e.clientY - rect.top;
+            const sx = (e.clientX - rect.left) * canvas.clientWidth / rect.width;
+            const sy = (e.clientY - rect.top) * canvas.clientHeight / rect.height;
             const cp = screenToCanvas(sx, sy, pan, zoom);
             let cursor = "";
             const singleSelection = nodes.filter((node) => node.selected).length === 1;
@@ -1380,13 +1381,16 @@ export function MindmapView({ tabId }: { tabId: string }) {
       // Drag node
       const dragging = dragNodeRef.current;
       if (dragging) {
+        const anchor = nodes.find((node) => node.id === dragging.id && node.selected);
+        if (!anchor) { dragNodeRef.current = null; return; }
+        const nx = snap(cp.x - dragOffsetRef.current.x);
+        const ny = snap(cp.y - dragOffsetRef.current.y);
+        if (nx === anchor.x && ny === anchor.y) return;
         if (!groupMoved.current) {
           if (Math.hypot(cp.x - dragOffsetRef.current.x - dragging.x, cp.y - dragOffsetRef.current.y - dragging.y) * zoom <= 3) return;
           groupMoved.current = true;
           pushUndo();
         }
-        const nx = snap(cp.x - dragOffsetRef.current.x);
-        const ny = snap(cp.y - dragOffsetRef.current.y);
         setNodes((prev) => {
           const anchor = prev.find((node) => node.id === dragging.id);
           if (!anchor || (nx === anchor.x && ny === anchor.y)) return prev;
@@ -1400,6 +1404,7 @@ export function MindmapView({ tabId }: { tabId: string }) {
   );
 
   const framePointer = useFramePointer(handlePointerMove);
+  const gesturePointer = useRef<number | null>(null);
 
   const handlePointerUp = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>, cancelled = false) => {
@@ -1481,8 +1486,8 @@ export function MindmapView({ tabId }: { tabId: string }) {
       if (!canvas) return;
 
       const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+      const sx = (e.clientX - rect.left) * canvas.clientWidth / rect.width;
+      const sy = (e.clientY - rect.top) * canvas.clientHeight / rect.height;
       const cp = screenToCanvas(sx, sy, pan, zoom);
 
       for (let i = nodes.length - 1; i >= 0; i--) {
@@ -1490,8 +1495,8 @@ export function MindmapView({ tabId }: { tabId: string }) {
           setEditNode({
             node: nodes[i],
             screenPos: {
-              x: Math.max(8, Math.min(sx, rect.width - 216)),
-              y: Math.max(8, Math.min(sy + 10, rect.height - 260)),
+              x: Math.max(8, Math.min(sx, canvas.clientWidth - 216)),
+              y: Math.max(8, Math.min(sy + 10, canvas.clientHeight - 260)),
             },
           });
           return;
@@ -1704,16 +1709,22 @@ export function MindmapView({ tabId }: { tabId: string }) {
             tabIndex={0}
             aria-label="Mind map canvas"
             className={cn("absolute inset-0", cursorClass)}
-            onPointerDown={handlePointerDown}
-            onPointerMove={(event) => { if (event.isPrimary) framePointer.push(event); }}
+            onPointerDown={(event) => {
+              if (gesturePointer.current !== null || !event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
+              gesturePointer.current = event.pointerId;
+              handlePointerDown(event);
+            }}
+            onPointerMove={(event) => { if (gesturePointer.current === event.pointerId || (gesturePointer.current === null && event.isPrimary)) framePointer.push(event); }}
             onPointerUp={(event) => {
-              if (!event.isPrimary) return;
+              if (gesturePointer.current !== event.pointerId) return;
               framePointer.flush();
+              gesturePointer.current = null;
               handlePointerUp(event);
             }}
             onPointerCancel={(event) => {
-              if (!event.isPrimary) return;
+              if (gesturePointer.current !== event.pointerId) return;
               framePointer.flush();
+              gesturePointer.current = null;
               handlePointerUp(event, true);
             }}
             onDoubleClick={handleDoubleClick}
