@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
 import path from "node:path";
+import { createRequire } from "node:module";
+
+const requireFromProject = createRequire(path.join(process.cwd(), "package.json"));
+requireFromProject("./scripts/prepare-pdf-worker.cjs").preparePdfWorker();
 
 const isTauriBuild = process.env.TAURI_ENV_PLATFORM !== undefined;
 const isProd = process.env.NODE_ENV === "production";
@@ -71,6 +75,7 @@ const nextConfig: NextConfig = {
   turbopack: { root: path.resolve(process.cwd()) },
   /* config options here */
   reactCompiler: true,
+  devIndicators: false,
   serverExternalPackages: ["@prisma/client", "prisma"],
   typescript: {
     // For Tauri static export builds we temporarily strip server-only routes,

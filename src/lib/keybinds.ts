@@ -71,7 +71,7 @@ export function useGlobalKeybinds() {
       },
 
       // Spotlight search — Ctrl+K
-      "Control+KeyK": (e: KeyboardEvent) => {
+      "$mod+KeyK": (e: KeyboardEvent) => {
         e.preventDefault();
         document.dispatchEvent(new CustomEvent("open-spotlight"));
       },

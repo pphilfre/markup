@@ -2,44 +2,37 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import dynamic from "next/dynamic";
-import { CloudUpload, FileDown, HardDrive, Loader2, Upload, X } from "lucide-react";
+import { CloudUpload, Ellipsis, FileDown, FileText, HardDrive, Loader2, Upload, X } from "lucide-react";
+import "pdfjs-annotation-extension-for-react/style";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuthState } from "@/components/convex-client-provider";
-import { useDbMutation, useDbQuery } from "@/lib/db-hooks";
+import { useDbMutation, useDbQueryStatus } from "@/lib/db-hooks";
 import { useEditorStore } from "@/lib/store";
 import { useLayoutSize } from "@/lib/use-layout-size";
 import { cn } from "@/lib/utils";
 import { getDbProvider } from "@/lib/db-provider";
-import { getDesktopToken, isTauri } from "@/lib/tauri";
+import { getDesktopToken, isTauri, signIn } from "@/lib/tauri";
 
 // Types are imported lazily to avoid static resolution of the optional package at build time.
 type IAnnotationStore = import("pdfjs-annotation-extension-for-react").IAnnotationStore;
 type PdfAnnotatorProps = import("pdfjs-annotation-extension-for-react").PdfAnnotatorProps;
 
-// Indirection prevents Turbopack from statically resolving the optional style
-// import at build time when the package may not be installed.
-const _pdfStylePkg = [
-  "pdfjs-annotation-extension-for-react",
-  "style",
-].join("/");
-
 const PdfAnnotator = dynamic<PdfAnnotatorProps>(
   async () => {
-    // Style and worker URL are resolved inside the dynamic import so Turbopack
-    // does not attempt to resolve these optional packages during the static build.
-    try {
-      await import(/* webpackIgnore: true */ _pdfStylePkg as string);
-    } catch {
-      // Style is optional; ignore if the package is not installed.
-    }
     const mod = await import("pdfjs-annotation-extension-for-react");
+    const worker = (globalThis as typeof globalThis & {
+      pdfjsLib?: { GlobalWorkerOptions?: { workerSrc: string } };
+    }).pdfjsLib?.GlobalWorkerOptions;
+    if (worker) worker.workerSrc = "/pdf.worker.min.mjs";
     return mod.PdfAnnotator;
   },
-  { ssr: false }
+  { ssr: false, loading: () => (
+    <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+      <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> Preparing PDF viewer…
+    </div>
+  ) }
 );
-
-// Resolved lazily at runtime so the pdfjs-dist package is not required during SSR/build.
-let PDF_WORKER_SRC = "";
 
 interface PdfTabData {
   version: number;
@@ -128,68 +121,31 @@ export function PdfEditorView() {
   const updateContent = useEditorStore((s) => s.updateContent);
   const updateTitle = useEditorStore((s) => s.updateTitle);
   const closeTab = useEditorStore((s) => s.closeTab);
+  const appearance = useEditorStore((s) => s.theme);
 
-  const { isAuthenticated, user } = useAuthState();
+  const { isAuthenticated, isLoading: isLoadingAuth, user } = useAuthState();
   const userId = user?.id ?? null;
   const isPostgresProvider = getDbProvider() === "postgres";
 
   const generateUploadUrl = useDbMutation("pdfFiles.generateUploadUrl");
   const upsertPdfFile = useDbMutation("pdfFiles.upsert");
-  const remoteFileUrl = useDbQuery(
+  const { data: remoteFileUrl, error: fileUrlError, retry: retryFileUrl } = useDbQueryStatus(
     "pdfFiles.getFileUrl",
     userId && activeTabId ? { userId, tabId: activeTabId } : "skip"
   );
 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string>("");
-  const [pdfWorkerReady, setPdfWorkerReady] = useState(false);
   const [remotePdfData, setRemotePdfData] = useState<number[] | null>(null);
   const [isLoadingRemotePdf, setIsLoadingRemotePdf] = useState(false);
+  const [remoteError, setRemoteError] = useState("");
+  const [remoteRetry, setRemoteRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const tabData = useMemo(() => parsePdfTabData(activeTab?.content ?? ""), [activeTab?.content]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const setupPdfWorker = async () => {
-      try {
-        await import("pdfjs-annotation-extension-for-react");
-        // Resolve the worker URL at runtime so pdfjs-dist is not required at build time.
-        if (!PDF_WORKER_SRC) {
-          try {
-            // Try to load from local node_modules via dynamic import
-            const workerMod = await import(/* webpackIgnore: true */ "pdfjs-dist/build/pdf.worker.min.mjs");
-            PDF_WORKER_SRC = workerMod.default ?? "";
-          } catch {
-            // Fall back to CDN if local package is unavailable
-            PDF_WORKER_SRC = `https://unpkg.com/pdfjs-dist@5.4.624/build/pdf.worker.min.mjs`;
-          }
-        }
-        const pdfjsLib = (
-          globalThis as typeof globalThis & {
-            pdfjsLib?: {
-              GlobalWorkerOptions?: { workerSrc?: string };
-            };
-          }
-        ).pdfjsLib;
-
-        if (pdfjsLib?.GlobalWorkerOptions && PDF_WORKER_SRC) {
-          pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC;
-        }
-      } finally {
-        if (!cancelled) {
-          setPdfWorkerReady(true);
-        }
-      }
-    };
-
-    void setupPdfWorker();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const needsRemoteFile = tabData.source === "online" && !tabData.dataBase64;
+  const missingRemoteFile = needsRemoteFile && !!userId && remoteFileUrl === null;
 
   const writeTabData = useCallback(
     (next: PdfTabData) => {
@@ -233,15 +189,15 @@ export function PdfEditorView() {
     if (!remoteFileUrl) {
       setIsLoadingRemotePdf(false);
       setRemotePdfData(null);
-      setStatus("No online PDF found for this tab.");
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
 
     const loadRemotePdf = async () => {
       setIsLoadingRemotePdf(true);
       setRemotePdfData(null);
+      setRemoteError("");
 
       try {
         let lastError: Error | null = null;
@@ -257,6 +213,7 @@ export function PdfEditorView() {
                 : undefined;
             const response = await fetch(remoteFileUrl, {
               cache: "no-store",
+              signal: controller.signal,
               headers,
               ...(isPostgresProvider ? { credentials: "include" } : {}),
             });
@@ -269,23 +226,24 @@ export function PdfEditorView() {
               throw new Error("Online PDF is empty (0 bytes). Please re-upload the file.");
             }
 
-            if (cancelled) return;
+            if (controller.signal.aborted) return;
             setRemotePdfData(Array.from(new Uint8Array(buffer)));
             setStatus("");
             return;
           } catch (err) {
+            if (controller.signal.aborted) return;
             lastError = err instanceof Error ? err : new Error("Failed to load online PDF.");
           }
         }
 
         throw lastError ?? new Error("Failed to load online PDF.");
       } catch (err) {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setRemotePdfData(null);
         const message = err instanceof Error ? err.message : "Failed to load online PDF.";
-        setStatus(message);
+        setRemoteError(message);
       } finally {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setIsLoadingRemotePdf(false);
         }
       }
@@ -293,12 +251,11 @@ export function PdfEditorView() {
 
     void loadRemotePdf();
 
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [
     activeTabId,
     remoteFileUrl,
+    remoteRetry,
     tabData.dataBase64,
     tabData.source,
     userId,
@@ -367,7 +324,7 @@ export function PdfEditorView() {
 
       try {
         const fileName = normalizePdfTitle(file.name);
-        updateTitle(activeTabId, fileName);
+        if (!file.size) throw new Error("Choose a PDF file that contains data.");
 
         if (isAuthenticated && userId) {
           const storageId = await uploadFileOnline(file);
@@ -377,9 +334,10 @@ export function PdfEditorView() {
             source: "online",
             storageId,
             dataBase64: null,
-            annotations: [],
+            annotations: missingRemoteFile ? tabData.annotations : [],
           });
           setTabOrigin("online");
+          if (!missingRemoteFile) updateTitle(activeTabId, fileName);
           setStatus("Saved online.");
           return;
         }
@@ -394,6 +352,7 @@ export function PdfEditorView() {
           annotations: [],
         });
         setTabOrigin("local");
+        updateTitle(activeTabId, fileName);
         setStatus("Saved locally.");
       } catch (err) {
         const message = err instanceof Error ? err.message : "Failed to import PDF.";
@@ -402,7 +361,7 @@ export function PdfEditorView() {
         setBusy(false);
       }
     },
-    [activeTabId, isAuthenticated, setTabOrigin, updateTitle, uploadFileOnline, userId, writeTabData]
+    [activeTabId, isAuthenticated, missingRemoteFile, setTabOrigin, tabData.annotations, updateTitle, uploadFileOnline, userId, writeTabData]
   );
 
   const handleImportChange = useCallback(
@@ -507,88 +466,57 @@ export function PdfEditorView() {
     setStatus(tabData.source === "online" ? "Saved online." : "Saved locally.");
   }, [tabData, writeTabData]);
 
+  const compactToolbar = width < 950;
+  const hasDownloadBytes = !!tabData.dataBase64 || !!remotePdfData?.length;
+  const canSaveOnline = isAuthenticated && tabData.source !== "online";
   const annotatorActions = useMemo(() => {
-    const Actions = ({ save, exportToPdf }: PdfActionsProps) => (
-      <div className="flex items-center gap-2">
-        <input
-          ref={inputRef}
-          type="file"
-          accept="application/pdf,.pdf"
-          className="hidden"
-          onChange={handleImportChange}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => inputRef.current?.click()}
-          disabled={busy}
-        >
-          <Upload className="h-3.5 w-3.5" />
-          Import
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => {
-            save();
-          }}
-          disabled={busy}
-        >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudUpload className="h-3.5 w-3.5" />}
-          Save
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={saveLocal}
-          disabled={busy || (!tabData.dataBase64 && (!remotePdfData || remotePdfData.length === 0))}
-        >
-          <HardDrive className="h-3.5 w-3.5" />
-          Save Local
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={saveOnline}
-          disabled={busy || !isAuthenticated || (tabData.source === "online" && !!tabData.storageId)}
-        >
-          <CloudUpload className="h-3.5 w-3.5" />
-          Save Online
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => exportToPdf(fileNameWithoutExt(activeTab?.title ?? "document"))}
-          disabled={busy}
-        >
-          <FileDown className="h-3.5 w-3.5" />
-          Export PDF
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => {
-            if (activeTabId) closeTab(activeTabId);
-          }}
-        >
-          <X className="h-3.5 w-3.5" />
-          Close
-        </Button>
-      </div>
-    );
+    const Actions = ({ save, exportToPdf }: PdfActionsProps) => {
+      const openPicker = () => inputRef.current?.click();
+      const exportPdf = () => exportToPdf(fileNameWithoutExt(activeTab?.title ?? "document"));
+      const close = () => { if (activeTabId) closeTab(activeTabId); };
+      return (
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={inputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            className="hidden"
+            onChange={handleImportChange}
+          />
+          <Button
+            variant="outline"
+            size={compactToolbar ? "icon-sm" : "sm"}
+            onClick={save}
+            disabled={busy}
+            aria-label="Save annotations"
+            title="Save annotations"
+          >
+            <CloudUpload />
+            {!compactToolbar && "Save"}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="icon-sm" aria-label="PDF actions"><Ellipsis /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={openPicker} disabled={busy}><Upload /> Import PDF</DropdownMenuItem>
+              <DropdownMenuItem onSelect={saveLocal} disabled={busy || !hasDownloadBytes}><HardDrive /> Save on device</DropdownMenuItem>
+              <DropdownMenuItem onSelect={saveOnline} disabled={busy || !canSaveOnline}><CloudUpload /> Save online</DropdownMenuItem>
+              <DropdownMenuItem onSelect={exportPdf} disabled={busy}><FileDown /> Export PDF</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={close}><X /> Close PDF</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      );
+    };
 
     Actions.displayName = "PdfAnnotatorActions";
     return Actions;
-  }, [activeTab?.title, activeTabId, busy, closeTab, handleImportChange, isAuthenticated, remotePdfData, saveLocal, saveOnline, tabData.dataBase64, tabData.source, tabData.storageId]);
+  }, [activeTab?.title, activeTabId, busy, canSaveOnline, closeTab, compactToolbar, handleImportChange, hasDownloadBytes, saveLocal, saveOnline]);
 
   const pdfData = useMemo(() => {
-    if (tabData.source === "local" && tabData.dataBase64) {
+    if (tabData.dataBase64) {
       try {
         // Use number[] for local payloads to avoid ambiguous string parsing in the PDF loader.
         return Array.from(fromBase64(tabData.dataBase64));
@@ -602,6 +530,9 @@ export function PdfEditorView() {
     return undefined;
   }, [remotePdfData, tabData.dataBase64, tabData.source]);
   const hasPdf = Boolean(pdfData && pdfData.length > 0);
+  const waitingForPdf = isLoadingRemotePdf || (needsRemoteFile && (isLoadingAuth || (!!userId && remoteFileUrl === undefined && !fileUrlError)));
+  const needsSignIn = needsRemoteFile && !userId;
+  const downloadFailed = needsRemoteFile && (!!fileUrlError || (!!remoteFileUrl && !!remoteError));
 
   if (!activeTabId) {
     return null;
@@ -618,34 +549,47 @@ export function PdfEditorView() {
             className="hidden"
             onChange={handleImportChange}
           />
-          {isLoadingRemotePdf ? (
-            <>
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">Loading PDF...</p>
-            </>
+          {waitingForPdf ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+              <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> Loading PDF…
+            </div>
           ) : (
             <>
-              <p className="text-sm text-muted-foreground">Import a PDF to start annotating.</p>
-              <Button onClick={() => inputRef.current?.click()} disabled={busy} className="gap-1.5">
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                Import PDF
-              </Button>
-              {!isAuthenticated && (
-                <p className="text-xs text-muted-foreground">Not signed in: PDF is stored locally until you choose Save Online.</p>
+              <FileText size={24} className="text-muted-foreground" aria-hidden />
+              <div className="grid max-w-sm gap-1.5">
+                <h2 className="text-base font-semibold">
+                  {missingRemoteFile ? "Online PDF unavailable" : needsSignIn ? "Sign in to open this PDF"
+                    : downloadFailed ? "PDF download failed" : "Import a PDF"}
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  {missingRemoteFile ? "Choose the original PDF to reconnect it and keep your annotations."
+                    : needsSignIn ? "This file is stored in your online workspace."
+                    : downloadFailed ? (fileUrlError ? "Could not look up the online PDF. Retry or choose the original file." : remoteError)
+                    : "Choose a PDF to start annotating."}
+                </p>
+              </div>
+              {needsSignIn ? (
+                <Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button>
+              ) : downloadFailed ? (
+                <div className="flex gap-2">
+                  <Button onClick={() => { retryFileUrl(); setRemoteRetry((attempt) => attempt + 1); }}>Retry download</Button>
+                  <Button variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}>Choose original PDF</Button>
+                </div>
+              ) : (
+                <Button onClick={() => inputRef.current?.click()} disabled={busy} className="gap-1.5">
+                  {busy ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Upload className="h-4 w-4" />}
+                  {missingRemoteFile ? "Choose original PDF" : "Choose PDF"}
+                </Button>
               )}
-              {status && <p className="text-xs text-muted-foreground">{status}</p>}
+              {status && <p role="status" className="text-xs text-muted-foreground">{status}</p>}
             </>
           )}
-        </div>
-      ) : !pdfWorkerReady ? (
-        <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Preparing PDF viewer...
         </div>
       ) : (
         <>
           <PdfAnnotator
             title={activeTab?.title ?? "PDF Editor"}
+            appearance={appearance}
             locale="en-US"
             user={{ id: userId ?? "local-user", name: user?.firstName ?? user?.email ?? "Local User" }}
             {...(pdfData ? { data: pdfData } : {})}
@@ -654,7 +598,7 @@ export function PdfEditorView() {
             onSave={saveAnnotations}
             layoutStyle={{ width: "100%", height: "100%" }}
             enableNativeAnnotations
-            defaultShowAnnotationsSidebar={width >= 740}
+            defaultShowAnnotationsSidebar={width >= 1100}
           />
           <div
             className={cn(

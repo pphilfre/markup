@@ -1,11 +1,13 @@
 # Changelog
 
-## v1.2.1
+## v2.0.0
 
 - Improve workspace navigation and panel resizing across window sizes, including Markdown split view and the AI panel.
 - Make task creation explicit and keep priorities, filters, and sorting consistent across board and list views.
 - Support drag selection on whiteboards and mind maps.
 - Harden authentication, sharing, and Markdown rendering, and update dependencies.
+- Make workspace preferences apply immediately and persist across reloads.
+- Standardize menus and dialogs across desktop and mobile, and clarify export formats and downloads.
 
 ## v1.2.0
 

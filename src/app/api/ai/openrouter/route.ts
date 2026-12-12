@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthUser } from "@/lib/server/api";
+import { isFreeAiModelId } from "@/lib/ai-note-edits";
 
 export const runtime = "nodejs";
 
@@ -60,6 +61,7 @@ type ChatRequestBody = {
   temperature?: unknown;
   max_tokens?: unknown;
   top_p?: unknown;
+  freeOnly?: unknown;
 };
 
 function jsonError(
@@ -83,26 +85,19 @@ function getApiKey(): string | null {
 async function readProviderPayload(res: Response): Promise<unknown> {
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
-    try {
-      return await res.json();
-    } catch {
-      return null;
-    }
+    return await res.json();
   }
-  try {
-    return await res.text();
-  } catch {
-    return null;
-  }
+  return await res.text();
 }
 
 function mapModels(payload: unknown): OpenRouterModel[] {
-  const models = Array.isArray((payload as { data?: unknown }).data)
+  const models = Array.isArray((payload as { data?: unknown } | null)?.data)
     ? (payload as { data: unknown[] }).data
     : [];
 
   return models
     .map((model): OpenRouterModel | null => {
+      if (!model || typeof model !== "object") return null;
       const record = model as Record<string, unknown>;
       const id = typeof record.id === "string" ? record.id : "";
       if (!id) return null;
@@ -139,14 +134,14 @@ function mapModels(payload: unknown): OpenRouterModel[] {
 }
 
 function normalizeMessages(value: unknown): ChatMessage[] | null {
-  if (!Array.isArray(value)) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > 50) return null;
   const messages: ChatMessage[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") return null;
     const record = item as Record<string, unknown>;
     const role = typeof record.role === "string" ? record.role : null;
     const content = typeof record.content === "string" ? record.content : null;
-    if (!role || !content) return null;
+    if (!role || !["system", "user", "assistant"].includes(role) || !content || content.length > 180_000) return null;
     const message: ChatMessage = { role, content };
     if (typeof record.name === "string") {
       message.name = record.name;
@@ -170,7 +165,9 @@ async function handleProviderError(res: Response, payload: unknown) {
     : "provider_error";
   const message = status === "auth_failed"
     ? "OpenRouter authentication failed."
-    : "OpenRouter returned an error.";
+    : res.status === 429
+      ? "This model is rate limited. Try another model or wait a moment."
+      : "OpenRouter returned an error.";
   return jsonError(status, status === "auth_failed" ? "auth_failed" : "provider_error", message, payload, res.status);
 }
 
@@ -196,6 +193,7 @@ export async function GET(req: NextRequest) {
   try {
     const res = await fetch(`${OPENROUTER_BASE_URL}/models`, {
       headers: buildProviderHeaders(apiKey),
+      signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
     });
     const payload = await readProviderPayload(res);
 
@@ -265,6 +263,9 @@ export async function POST(req: NextRequest) {
       400
     );
   }
+  if (body.freeOnly === true && !isFreeAiModelId(model)) {
+    return jsonError("invalid_request", "invalid_request", "Select a free OpenRouter model.", undefined, 400);
+  }
 
   const messages = normalizeMessages(body.messages);
   if (!messages) {
@@ -298,6 +299,7 @@ export async function POST(req: NextRequest) {
       method: "POST",
       headers: buildProviderHeaders(apiKey),
       body: JSON.stringify(payload),
+      signal: AbortSignal.any([req.signal, AbortSignal.timeout(90_000)]),
     });
 
     const providerPayload = await readProviderPayload(res);

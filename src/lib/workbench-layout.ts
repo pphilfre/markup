@@ -14,7 +14,7 @@ export function getWorkbenchLayout(width: number, preferredNavigationWidth: numb
     navigationWidth,
     maxNavigationWidth,
     inspectorCanDock: mainWidth >= MIN_WRITING_WIDTH + 280,
-    inspectorWidth: Math.min(356, Math.max(280, mainWidth - MIN_WRITING_WIDTH)),
+    inspectorWidth: Math.min(320, Math.max(280, mainWidth - MIN_WRITING_WIDTH)),
     aiCanDock: maxAiWidth >= MIN_AI_WIDTH,
     maxAiWidth,
   };

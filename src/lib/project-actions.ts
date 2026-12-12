@@ -10,7 +10,6 @@ import {
   type ProjectBoard,
   type ProjectData,
   type ProjectTask,
-  type TaskStatus,
 } from "./projects";
 
 export type NewTaskOptions = Partial<Pick<ProjectTask,
@@ -18,6 +17,7 @@ export type NewTaskOptions = Partial<Pick<ProjectTask,
   "description" | "priority" | "dueDate" | "labels"
 >>;
 export type TaskDraft = NewTaskOptions & { title: string; workspaceId: string };
+type TaskPlacement = Partial<Pick<ProjectTask, "status" | "columnId">>;
 
 export interface ProjectSlice {
   projectData: ProjectData;
@@ -39,7 +39,7 @@ export interface ProjectSlice {
   cancelTaskDraft: () => void;
   submitTaskDraft: (title: string, options: NewTaskOptions) => string | null;
   updateBoard: (id: string, changes: Partial<Pick<ProjectBoard, "columns" | "showCompleted">>) => void;
-  moveTask: (id: string, laneIds: string[], placement: Pick<ProjectTask, "status" | "columnId">, beforeId?: string) => void;
+  moveTask: (id: string, laneIds: string[], placement: TaskPlacement, beforeId?: string) => void;
   updateTask: (
     id: string,
     changes: Partial<
@@ -69,6 +69,39 @@ type SetState = (
     | Partial<EditorState>
     | ((state: EditorState) => Partial<EditorState>),
 ) => void;
+
+function resolveTaskPlacement(data: ProjectData, task: ProjectTask, placement: TaskPlacement) {
+  const board = task.boardId ? data.boards[task.boardId] : undefined;
+  const status = placement.status ?? task.status;
+  if (!board || (!placement.columnId && !placement.status)) {
+    return { data, status, columnId: placement.columnId ?? task.columnId };
+  }
+  const current = board.columns.find((column) => column.id === task.columnId);
+  if (placement.columnId) {
+    const column = board.columns.find((entry) => entry.id === placement.columnId);
+    return { data, status: column?.status ?? task.status, columnId: column?.id ?? task.columnId };
+  }
+  const column = current?.status === status ? current : board.columns.find((entry) => entry.status === status);
+  if (column) return { data, status, columnId: column.id };
+
+  const columnId = crypto.randomUUID();
+  const title = status === "done" ? "Done" : status === "todo" ? "To do" : "In progress";
+  return {
+    status,
+    columnId,
+    data: {
+      ...data,
+      boards: {
+        ...data.boards,
+        [board.id]: {
+          ...board,
+          columns: [...board.columns, { id: columnId, title, status, color: "#3559c7", wipLimit: null }],
+          updatedAt: Math.max(Date.now(), board.updatedAt + 1),
+        },
+      },
+    },
+  };
+}
 
 export type CaptureContext = { folderId?: string; projectId: string | null };
 
@@ -369,18 +402,24 @@ export function projectSlice(
       return withProjections({ ...state.projectData, boards: { ...state.projectData.boards, [id]: board }, tasks });
     }),
     moveTask: (id, laneIds, placement, beforeId) => set((state) => {
-      const data = state.projectData;
-      const task = data.tasks[id];
-      if (!task || beforeId === id) return {};
+      const task = state.projectData.tasks[id];
+      if (!task || task.deletedAt || task.workspaceId !== state.activeProfileId || beforeId === id) return {};
+      const { data, status, columnId } = resolveTaskPlacement(state.projectData, task, placement);
       const ordered = laneIds.flatMap((entryId) => {
         const entry = data.tasks[entryId];
-        return entry && entryId !== id ? [entry] : [];
+        return entry && !entry.deletedAt && entry.workspaceId === task.workspaceId && entryId !== id ? [entry] : [];
       });
       const index = ordered.findIndex((entry) => entry.id === beforeId);
-      ordered.splice(index < 0 ? ordered.length : index, 0, { ...task, ...placement });
+      ordered.splice(index < 0 ? ordered.length : index, 0, { ...task, status, columnId });
       const tasks = { ...data.tasks };
       const now = Date.now();
-      ordered.forEach((entry, order) => {
+      const affected = new Set(ordered.map((entry) => entry.id));
+      const wider = Object.values(tasks).filter((entry) => !entry.deletedAt && entry.workspaceId === task.workspaceId &&
+        (entry.status === status || affected.has(entry.id)))
+        .sort((a, b) => a.order - b.order || b.createdAt - a.createdAt);
+      let cursor = 0;
+      const reordered = wider.map((entry) => affected.has(entry.id) ? ordered[cursor++] : entry);
+      reordered.forEach((entry, order) => {
         const original = tasks[entry.id];
         if (original.order !== order || original.status !== entry.status || original.columnId !== entry.columnId) {
           tasks[entry.id] = { ...entry, order, updatedAt: Math.max(now, original.updatedAt + 1) };
@@ -391,51 +430,16 @@ export function projectSlice(
     updateTask: (id, changes) => {
       const s = get(),
         task = s.projectData.tasks[id];
-      let data = s.projectData;
       if (!task) return;
+      const { data, status, columnId } = resolveTaskPlacement(s.projectData, task, changes);
       const next = {
         ...task,
         ...changes,
+        status,
+        columnId,
         title: changes.title?.trim().slice(0, 500) || task.title,
         updatedAt: Math.max(Date.now(), task.updatedAt + 1),
       };
-      const board = task.boardId ? s.projectData.boards[task.boardId] : null;
-      if (board && changes.columnId)
-        next.status =
-          board.columns.find((column) => column.id === changes.columnId)
-            ?.status ?? next.status;
-      if (board && changes.status && !changes.columnId) {
-        const column = board.columns.find(
-          (column) => column.status === changes.status,
-        );
-        if (column) next.columnId = column.id;
-        else {
-          const newColumn = {
-            id: crypto.randomUUID(),
-            title:
-              changes.status === "done"
-                ? "Done"
-                : changes.status === "todo"
-                  ? "To do"
-                  : "In progress",
-            status: changes.status as TaskStatus,
-            color: "#3559c7",
-            wipLimit: null,
-          };
-          data = {
-            ...data,
-            boards: {
-              ...data.boards,
-              [board.id]: {
-                ...board,
-                columns: [...board.columns, newColumn],
-                updatedAt: Date.now(),
-              },
-            },
-          };
-          next.columnId = newColumn.id;
-        }
-      }
       // Moving a task to another project detaches it from its previous board.
       if (
         changes.projectId !== undefined &&

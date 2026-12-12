@@ -46,10 +46,17 @@ import {
   icons,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SetupSteps } from "@/components/ui/setup-steps";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
@@ -65,8 +72,11 @@ import {
 } from "@/components/ui/popover";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -75,6 +85,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { isTauri } from "@/lib/tauri";
+import { requestWorkspaceImport } from "@/lib/workspace-file-import";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getTabWorkspaceId, useEditorStore, Folder, Tab, WORKSPACE_PRESETS, type WorkspacePresetId, type Settings as WorkspaceSettings } from "@/lib/store";
 
@@ -247,11 +258,13 @@ function ColorPicker({
   return (
     <Popover open={open} onOpenChange={setOpen} modal={modal}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent side="right" align="start" className="w-auto p-2" onPointerDownOutside={(e) => { if (modal) e.preventDefault(); }}>
+      <PopoverContent aria-label="Folder color" align="start" className="w-auto p-2">
         <div className="grid grid-cols-5 gap-1.5">
           {FOLDER_PALETTE.map((c) => (
             <button
               key={c}
+              aria-label={"Folder color " + c}
+              aria-pressed={current === c}
               onClick={() => {
                 onPick(c);
                 setOpen(false);
@@ -293,7 +306,7 @@ function IconPickerPopover({
   return (
     <Popover open={open} onOpenChange={(v) => { setOpen(v); if (!v) setSearch(""); }} modal>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent side="right" align="start" className="w-64 p-2" onPointerDownOutside={(e) => e.preventDefault()}>
+      <PopoverContent aria-label="Change icon" align="start" className="w-64 p-2" onPointerDownOutside={(e) => e.preventDefault()}>
         <div className="space-y-2">
           {/* Search */}
           <div className="relative">
@@ -311,6 +324,8 @@ function IconPickerPopover({
             {ICON_COLOR_PALETTE.map((c) => (
               <button
                 key={c}
+                aria-label={"Icon color " + c}
+                aria-pressed={tab.iconColor === c}
                 onClick={() => setTabIcon(tab.id, tab.customIcon, c)}
                 className={cn(
                   "h-4 w-4 rounded-full border-2 transition-transform hover:scale-110",
@@ -330,7 +345,7 @@ function IconPickerPopover({
             )}
           </div>
           {/* Icon grid */}
-          <div className="grid grid-cols-8 gap-1 max-h-40 overflow-y-auto">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 max-h-40 overflow-y-auto">
             {filtered.map((name) => {
               const Icon = getLucideIcon(name);
               if (!Icon) return null;
@@ -353,7 +368,7 @@ function IconPickerPopover({
               );
             })}
             {filtered.length === 0 && (
-              <p className="col-span-8 text-center text-[10px] text-muted-foreground py-2">No icons found</p>
+              <p className="col-span-full text-center text-xs text-muted-foreground py-2">No icons found</p>
             )}
           </div>
           {/* Reset */}
@@ -404,44 +419,45 @@ function FolderHeaderButton({
   onRenameCancel: () => void;
 }) {
   return (
-    <button
-      aria-expanded={expanded}
-      onClick={onHeaderClick}
-      draggable={!mobile}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      data-folder-row
-      className={cn(
-        "flex w-full items-center gap-1.5 rounded-sm pr-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors group",
-        mobile ? "py-2 text-[13px]" : "py-1 text-xs",
-        mobile && mobileDraggingTabId && "border border-dashed border-primary/50 bg-primary/5 text-foreground"
-      )}
-      style={{ paddingLeft: mobile ? 10 : 8 }}
-    >
-      {expanded ? (
-        <ChevronDown className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} />
-      ) : (
-        <ChevronRight className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} />
-      )}
-      <ColorPicker current={folder.color} onPick={onColorPick}>
-        <span className="shrink-0 cursor-pointer" style={{ color: folder.color }} onClick={(event) => event.stopPropagation()}>
-          {expanded ? <FolderOpen size={15} /> : <FolderIcon size={15} />}
-        </span>
-      </ColorPicker>
-      {renaming ? (
-        <InlineRename
-          initial={folder.name}
-          onCommit={onRenameCommit}
-          onCancel={onRenameCancel}
-        />
-      ) : (
-        <span className="truncate">{folder.name}</span>
-      )}
-      <span className="folder-file-count ml-auto text-[10px] text-muted-foreground/50">
-        {folderTabCount}
-      </span>
-    </button>
+    <ContextMenuTrigger asChild>
+      <button
+        aria-expanded={expanded}
+        title={folder.name}
+        onClick={onHeaderClick}
+        draggable={!mobile}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        data-folder-row
+        className={cn(
+          "flex w-full items-center gap-1.5 rounded-sm pr-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors group",
+          mobile ? "py-2 text-[13px]" : "py-1 text-xs",
+          mobile && mobileDraggingTabId && "border border-dashed border-primary/50 bg-primary/5 text-foreground"
+        )}
+        style={{ paddingLeft: mobile ? 10 : 8 }}
+      >
+        {expanded ? (
+          <ChevronDown className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} />
+        ) : (
+          <ChevronRight className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} />
+        )}
+        <ColorPicker current={folder.color} onPick={onColorPick}>
+          <span className="shrink-0 cursor-pointer" style={{ color: folder.color }} onClick={(event) => event.stopPropagation()}>
+            {expanded ? <FolderOpen size={15} /> : <FolderIcon size={15} />}
+          </span>
+        </ColorPicker>
+        {renaming ? (
+          <InlineRename
+            initial={folder.name}
+            onCommit={onRenameCommit}
+            onCancel={onRenameCancel}
+          />
+        ) : (
+          <span className="truncate">{folder.name}</span>
+        )}
+        {folderTabCount > 0 && <span className="folder-file-count ml-auto text-xs text-muted-foreground" aria-hidden>{folderTabCount}</span>}
+      </button>
+    </ContextMenuTrigger>
   );
 }
 
@@ -496,7 +512,7 @@ function FolderItem({
   const deleteTab = useEditorStore((s) => s.deleteTab);
   const moveTabToFolder = useEditorStore((s) => s.moveTabToFolder);
   const reorderFolder = useEditorStore((s) => s.reorderFolder);
-  const activeTabId = useEditorStore((s) => s.activeTabId);
+  const activeTabId = useEditorStore((s) => s.viewMode === "graph" ? null : s.activeTabId);
 
   const expanded = expandedFolders.has(folder.id);
   let folderTabs = tabs.filter((t) => t.folderId === folder.id && (!tabFilter || tabFilter(t)));
@@ -537,13 +553,18 @@ function FolderItem({
   function onDragOver(e: React.DragEvent) {
     e.preventDefault();
     e.stopPropagation();
-    e.dataTransfer.dropEffect = "move";
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes("Files") ? "copy" : "move";
   }
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
     e.stopPropagation();
 
+    if (e.dataTransfer.files.length) {
+      requestWorkspaceImport({ files: Array.from(e.dataTransfer.files), folderId: folder.id });
+      if (!expandedFolders.has(folder.id)) toggleExpand(folder.id);
+      return;
+    }
     const draggedFolderId = e.dataTransfer.getData("text/folder-id");
     if (draggedFolderId) {
       if (draggedFolderId !== folder.id) {
@@ -576,26 +597,24 @@ function FolderItem({
   return (
     <div>
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <FolderHeaderButton
-            folder={folder}
-            expanded={expanded}
-            mobile={mobile}
-            mobileDraggingTabId={mobileDraggingTabId}
-            renaming={renaming}
-            folderTabCount={folderTabs.length}
-            onHeaderClick={onFolderHeaderClick}
-            onDragStart={onFolderDragStart}
-            onDragOver={onDragOver}
-            onDrop={onDrop}
-            onColorPick={(color) => colorFolder(folder.id, color)}
-            onRenameCommit={onFolderRenameCommit}
-            onRenameCancel={() => setRenaming(false)}
-          />
-        </ContextMenuTrigger>
-        <ContextMenuContent>
+        <FolderHeaderButton
+          folder={folder}
+          expanded={expanded}
+          mobile={mobile}
+          mobileDraggingTabId={mobileDraggingTabId}
+          renaming={renaming}
+          folderTabCount={folderTabs.length}
+          onHeaderClick={onFolderHeaderClick}
+          onDragStart={onFolderDragStart}
+          onDragOver={onDragOver}
+          onDrop={onDrop}
+          onColorPick={(color) => colorFolder(folder.id, color)}
+          onRenameCommit={onFolderRenameCommit}
+          onRenameCancel={() => setRenaming(false)}
+        />
+        <ContextMenuContent aria-label={folder.name + " folder actions"}>
           <ContextMenuItem onClick={() => createInFolder("note")}>
-            <Plus className="mr-2 h-3.5 w-3.5" /> New File
+            <Plus className="mr-2 h-3.5 w-3.5" /> New note
           </ContextMenuItem>
           <ContextMenuItem
             onClick={() => {
@@ -603,60 +622,46 @@ function FolderItem({
               if (!expandedFolders.has(folder.id)) toggleExpand(folder.id);
             }}
           >
-            <FolderPlus className="mr-2 h-3.5 w-3.5" /> New Subfolder
+            <FolderPlus className="mr-2 h-3.5 w-3.5" /> New subfolder
           </ContextMenuItem>
           <ContextMenuItem onClick={() => createInFolder("whiteboard")}>
-            <PenTool className="mr-2 h-3.5 w-3.5" /> New Whiteboard
+            <PenTool className="mr-2 h-3.5 w-3.5" /> New whiteboard
           </ContextMenuItem>
           <ContextMenuItem onClick={() => createInFolder("mindmap")}>
-            <GitBranch className="mr-2 h-3.5 w-3.5" /> New Mindmap
+            <GitBranch className="mr-2 h-3.5 w-3.5" /> New mind map
           </ContextMenuItem>
           <ContextMenuItem onClick={() => createInFolder("kanban")}>
-            <KanbanSquare className="mr-2 h-3.5 w-3.5" /> New Kanban
+            <KanbanSquare className="mr-2 h-3.5 w-3.5" /> New task board
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => createInFolder("pdf")}>
-            <FileType className="mr-2 h-3.5 w-3.5" /> New PDF
+          <ContextMenuItem onClick={() => requestWorkspaceImport({ folderId: folder.id, pdfOnly: true })}>
+            <FileType className="mr-2 h-3.5 w-3.5" /> Import PDF
           </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem onClick={() => setRenaming(true)}>
             <Pencil className="mr-2 h-3.5 w-3.5" /> Rename
           </ContextMenuItem>
-          <ContextMenuItem
-            onClick={(e) => {
-              // We use the color picker via the dot now, but keep context option too
-              e.preventDefault();
-            }}
-            asChild
-          >
-            <ColorPicker
-              current={folder.color}
-              onPick={(c) => colorFolder(folder.id, c)}
-              modal
-            >
-              <div className="relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
-                <Palette className="h-3.5 w-3.5" />
-                <span>Color</span>
-              </div>
-            </ColorPicker>
-          </ContextMenuItem>
+          <ColorPicker current={folder.color} onPick={(color) => colorFolder(folder.id, color)} modal>
+            <ContextMenuItem onSelect={(event) => event.preventDefault()}><Palette /> Folder color</ContextMenuItem>
+          </ColorPicker>
           <ContextMenuItem onClick={exportFolder}>
-            <Download className="mr-2 h-3.5 w-3.5" /> Download All
+            <Download className="mr-2 h-3.5 w-3.5" /> Download all
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem
             onClick={() => deleteFolder(folder.id)}
-            className="text-destructive focus:text-destructive"
+            variant="destructive"
           >
-            <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete Folder
+            <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete folder
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
 
       {/* Files in folder */}
       {expanded && (
-        <div className="border-l border-border/50" style={{ marginLeft: 18 }}>
+        <div className="file-tree-children border-l border-border/50">
           {childFolders.map((child) => renderFolder(child, depth + 1))}
           {folderTabs.length === 0 && childFolders.length === 0 ? (
-            <p className="px-3 py-1 text-[10px] text-muted-foreground/50 italic">Empty</p>
+            <p className="file-tree-empty">No files in this folder</p>
           ) : (
             folderTabs.map((tab) => (
               <FileItem
@@ -731,13 +736,13 @@ function FileItemQuickActions({
             <button
               onClick={(event) => event.stopPropagation()}
               className="flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              title="Quick add tag"
+              aria-label={`Add tag to ${tab.title}`}
+              title="Add tag"
             >
               <Tag className="h-2.5 w-2.5" />
             </button>
           </PopoverTrigger>
-          <PopoverContent side="right" align="start" className="w-48 p-2" onPointerDownOutside={(event) => event.stopPropagation()}>
-            <p className="text-[10px] font-medium text-muted-foreground mb-1.5">Add tag</p>
+          <PopoverContent aria-label="Add tag" align="start" className="w-56 p-3" onPointerDownOutside={(event) => event.stopPropagation()}>
             <div className="flex flex-wrap gap-1 mb-1.5">
               {availableTags.map((tagName) => (
                 <button
@@ -755,7 +760,8 @@ function FileItemQuickActions({
             <div className="flex items-center gap-1">
               <input
                 placeholder="New tag…"
-                className="flex-1 rounded-sm border border-input bg-background px-1.5 py-0.5 text-[10px] outline-none focus:ring-1 focus:ring-ring"
+                aria-label="New tag"
+                className="min-w-0 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
                     const normalizedTag = (event.target as HTMLInputElement).value.trim().toLowerCase();
@@ -780,13 +786,14 @@ function FileItemQuickActions({
               "flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors",
               mobile ? "h-7 w-7" : "h-5 w-5"
             )}
-            title="More actions"
+            aria-label={`Actions for ${tab.title}`}
+            title="File actions"
           >
             <MoreHorizontal className="h-3 w-3" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem onClick={() => togglePin(tab.id)}>
+          <DropdownMenuItem variant={tab.pinned ? "destructive" : "default"} onClick={() => togglePin(tab.id)}>
             <PinToggleMenuLabel pinned={tab.pinned} />
           </DropdownMenuItem>
           <DropdownMenuItem onClick={onStartRename}>
@@ -831,21 +838,51 @@ function FileItemQuickActions({
   );
 }
 
+function FileMenuNewTag({ onAdd }: { onAdd: (name: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editing) input.current?.focus();
+  }, [editing]);
+
+  if (!editing) {
+    return (
+      <ContextMenuItem onSelect={(event) => { event.preventDefault(); setEditing(true); }}>
+        <Plus /> New tag
+      </ContextMenuItem>
+    );
+  }
+
+  return (
+    <form className="app-context-tag-form" onSubmit={(event) => {
+      event.preventDefault();
+      const normalized = name.trim().toLowerCase();
+      if (!normalized) return;
+      onAdd(normalized);
+      setName("");
+      input.current?.focus();
+    }}>
+      <input ref={input} aria-label="New tag" placeholder="New tag…" value={name}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => event.stopPropagation()} />
+      <Button type="submit" size="icon-sm" variant="ghost" aria-label="Add new tag" disabled={!name.trim()}>
+        <Plus size={15} />
+      </Button>
+    </form>
+  );
+}
+
 function FileItemContextPanel({
   tab,
   profiles,
   currentWorkspaceId,
-  addingTag,
-  newTag,
   allTags,
-  tagInputRef,
   getTagColor,
   addTag,
   removeTag,
   setTagColor,
-  setNewTag,
-  setAddingTag,
-  commitTag,
   togglePin,
   moveTabToWorkspace,
   onStartRename,
@@ -857,17 +894,11 @@ function FileItemContextPanel({
   tab: Tab;
   profiles: WorkspaceOption[];
   currentWorkspaceId: string;
-  addingTag: boolean;
-  newTag: string;
   allTags: string[];
-  tagInputRef: React.RefObject<HTMLInputElement | null>;
   getTagColor: (tag: string) => string;
   addTag: (tabId: string, tag: string) => void;
   removeTag: (tabId: string, tag: string) => void;
   setTagColor: (tag: string, color: string) => void;
-  setNewTag: (nextTag: string) => void;
-  setAddingTag: (isAdding: boolean) => void;
-  commitTag: () => void;
   togglePin: (tabId: string) => void;
   moveTabToWorkspace: (tabId: string, workspaceId: string) => void;
   onStartRename: () => void;
@@ -879,153 +910,62 @@ function FileItemContextPanel({
   const availableTags = allTags.filter((tagName) => !tab.tags.includes(tagName));
 
   return (
-    <ContextMenuContent className="w-52">
-      <ContextMenuItem onClick={() => togglePin(tab.id)}>
-        <PinToggleMenuLabel pinned={tab.pinned} />
-      </ContextMenuItem>
-      <ContextMenuItem onClick={onStartRename}>
-        <Pencil className="mr-2 h-3.5 w-3.5" /> Rename
-      </ContextMenuItem>
-      <ContextMenuItem onClick={onExportFile}>
-        <Download className="mr-2 h-3.5 w-3.5" /> Download
-      </ContextMenuItem>
-      <ContextMenuItem asChild onSelect={(event) => event.preventDefault()}>
-        <IconPickerPopover tab={tab}>
-          <div className="relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground">
-            <Palette className="h-3.5 w-3.5" />
-            <span>Change Icon</span>
-          </div>
-        </IconPickerPopover>
-      </ContextMenuItem>
-      <ContextMenuItem onClick={onOpenShare}>
-        <Share2 className="mr-2 h-3.5 w-3.5" /> Share
-      </ContextMenuItem>
-      <ContextMenuItem onClick={onOpenExport}>
-        <FileOutput className="mr-2 h-3.5 w-3.5" /> Export As…
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <div className="px-2 py-1.5">
-        <p className="mb-1 text-xs font-medium text-muted-foreground">Move to Workspace</p>
-        <div className="space-y-1">
-          {profiles.map((profile) => (
-            <button
-              key={profile.id}
-              onClick={(event) => {
-                event.stopPropagation();
-                moveTabToWorkspace(tab.id, profile.id);
-              }}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-1.5 py-1 text-left text-xs transition-colors",
-                profile.id === currentWorkspaceId
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              )}
-            >
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: profile.color }} />
-              <span className="truncate">{profile.name}</span>
-            </button>
+    <ContextMenuContent aria-label={tab.title + " actions"}>
+      <ContextMenuItem variant={tab.pinned ? "destructive" : "default"} onSelect={() => togglePin(tab.id)}><PinToggleMenuLabel pinned={tab.pinned} /></ContextMenuItem>
+      <ContextMenuItem onSelect={onStartRename}><Pencil /> Rename</ContextMenuItem>
+      <IconPickerPopover tab={tab}>
+        <ContextMenuItem onSelect={(event) => event.preventDefault()}><Palette /> Change icon</ContextMenuItem>
+      </IconPickerPopover>
+      <ContextMenuSub>
+        <ContextMenuSubTrigger disabled={profiles.every((profile) => profile.id === currentWorkspaceId)}>
+          <User /> Move to workspace
+        </ContextMenuSubTrigger>
+        <ContextMenuSubContent aria-label="Move to workspace">
+          {profiles.filter((profile) => profile.id !== currentWorkspaceId).map((profile) => (
+            <ContextMenuItem key={profile.id} onSelect={() => moveTabToWorkspace(tab.id, profile.id)}>
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: profile.color }} />
+              {profile.name}
+            </ContextMenuItem>
           ))}
-        </div>
-      </div>
-      <ContextMenuSeparator />
-      <div className="px-2 py-1.5" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-        <p className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
-          <Tag className="h-3 w-3" /> Tags
-        </p>
-        <div className="flex flex-wrap gap-1 mb-1.5">
+        </ContextMenuSubContent>
+      </ContextMenuSub>
+      <ContextMenuSub>
+        <ContextMenuSubTrigger><Tag /> Tags</ContextMenuSubTrigger>
+        <ContextMenuSubContent aria-label="Tags">
+          <FileMenuNewTag onAdd={(name) => addTag(tab.id, name)} />
+          {tab.tags.length > 0 && <ContextMenuLabel>Applied tags</ContextMenuLabel>}
           {tab.tags.map((tagName) => (
-            <span
-              key={tagName}
-              className="inline-flex items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-xs"
-              style={{
-                background: `${getTagColor(tagName)}20`,
-                color: getTagColor(tagName),
-              }}
-            >
-              #{tagName}
-              <button
-                onClick={(event) => {
-                  event.stopPropagation();
-                  removeTag(tab.id, tagName);
-                }}
-                className="ml-0.5 opacity-60 hover:opacity-100"
-              >
-                ×
-              </button>
-              <span className="ml-1 inline-flex gap-0.5">
-                {TAG_PALETTE.map((colorOption) => (
-                  <button
-                    key={colorOption}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setTagColor(tagName, colorOption);
-                    }}
-                    className={cn(
-                      "h-2.5 w-2.5 rounded-full border",
-                      getTagColor(tagName) === colorOption
-                        ? "border-foreground scale-125"
-                        : "border-transparent opacity-60 hover:opacity-100"
-                    )}
-                    style={{ background: colorOption }}
-                  />
-                ))}
-              </span>
-            </span>
+            <ContextMenuSub key={tagName}>
+              <ContextMenuSubTrigger>
+                <Tag style={{ color: getTagColor(tagName) }} /> {tagName}
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent aria-label={tagName + " tag actions"}>
+                <ContextMenuLabel>Tag color</ContextMenuLabel>
+                <ContextMenuRadioGroup value={getTagColor(tagName)} onValueChange={(color) => setTagColor(tagName, color)}>
+                  {TAG_PALETTE.map((color) => (
+                    <ContextMenuRadioItem key={color} value={color}>
+                      <span className="size-3 shrink-0 rounded-full" style={{ background: color }} />
+                      {color}
+                    </ContextMenuRadioItem>
+                  ))}
+                </ContextMenuRadioGroup>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onSelect={() => removeTag(tab.id, tagName)}><X /> Remove tag</ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
           ))}
-        </div>
-        {addingTag ? (
-          <input
-            ref={tagInputRef}
-            value={newTag}
-            onChange={(event) => setNewTag(event.target.value)}
-            onBlur={commitTag}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commitTag();
-              if (event.key === "Escape") {
-                setNewTag("");
-                setAddingTag(false);
-              }
-              event.stopPropagation();
-            }}
-            placeholder="tag name"
-            className="w-full rounded-sm border border-border bg-background px-1.5 py-0.5 text-xs outline-none"
-            onClick={(event) => event.stopPropagation()}
-          />
-        ) : (
-          <button
-            onClick={(event) => {
-              event.stopPropagation();
-              setAddingTag(true);
-            }}
-            className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-          >
-            + Add tag
-          </button>
-        )}
-        {availableTags.length > 0 && !addingTag && (
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {availableTags.slice(0, 6).map((tagName) => (
-              <button
-                key={tagName}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  addTag(tab.id, tagName);
-                }}
-                className="rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              >
-                +{tagName}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+          {availableTags.length > 0 && <ContextMenuLabel>Add existing tag</ContextMenuLabel>}
+          {availableTags.slice(0, 6).map((tagName) => (
+            <ContextMenuItem key={tagName} onSelect={() => addTag(tab.id, tagName)}><Plus /> {tagName}</ContextMenuItem>
+          ))}
+        </ContextMenuSubContent>
+      </ContextMenuSub>
       <ContextMenuSeparator />
-      <ContextMenuItem
-        onClick={onClose}
-        className="text-destructive focus:text-destructive"
-      >
-        <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
-      </ContextMenuItem>
+      <ContextMenuItem onSelect={onOpenShare}><Share2 /> Share</ContextMenuItem>
+      <ContextMenuItem onSelect={onExportFile}><Download /> Download</ContextMenuItem>
+      <ContextMenuItem onSelect={onOpenExport}><FileOutput /> Export as…</ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={onClose} variant="destructive"><Trash2 /> Delete</ContextMenuItem>
     </ContextMenuContent>
   );
 }
@@ -1066,9 +1006,6 @@ export function FileItem({
     [tagColors]
   );
   const [renaming, setRenaming] = useState(false);
-  const [addingTag, setAddingTag] = useState(false);
-  const [newTag, setNewTag] = useState("");
-  const tagInputRef = useRef<HTMLInputElement>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -1138,14 +1075,6 @@ export function FileItem({
     touchStartRef.current = null;
   }
 
-  /** Commit the currently typed tag and close tag-entry mode. */
-  function commitTag() {
-    const normalizedTag = newTag.trim().toLowerCase();
-    if (normalizedTag) addTag(tab.id, normalizedTag);
-    setNewTag("");
-    setAddingTag(false);
-  }
-
   function startRename() {
     setRenaming(true);
   }
@@ -1180,11 +1109,6 @@ export function FileItem({
     onSwitch();
   }
 
-  useEffect(() => {
-    if (addingTag) {
-      tagInputRef.current?.focus();
-    }
-  }, [addingTag]);
 
   const allTags = getAllTags();
   const TabIcon = favourite && isActive && tab.noteType === "note" ? Star : getTabIcon(tab);
@@ -1196,6 +1120,7 @@ export function FileItem({
           <div className="flex w-full items-center">
             <button
               aria-current={isActive ? "true" : undefined}
+              title={tab.title}
               onClick={onPrimaryButtonClick}
               draggable={!mobile}
               onDragStart={onDragStart}
@@ -1212,7 +1137,7 @@ export function FileItem({
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
               )}
             >
-              <TabIcon className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} style={tab.iconColor ? { color: tab.iconColor } : undefined} />
+              <TabIcon data-file-icon className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} style={tab.iconColor ? { color: tab.iconColor } : undefined} />
               {renaming ? (
                 <InlineRename
                   initial={tab.title}
@@ -1264,17 +1189,11 @@ export function FileItem({
         tab={tab}
         profiles={profiles}
         currentWorkspaceId={currentWorkspaceId}
-        addingTag={addingTag}
-        newTag={newTag}
         allTags={allTags}
-        tagInputRef={tagInputRef}
         getTagColor={getTagColor}
         addTag={addTag}
         removeTag={removeTag}
         setTagColor={setTagColor}
-        setNewTag={setNewTag}
-        setAddingTag={setAddingTag}
-        commitTag={commitTag}
         togglePin={togglePin}
         moveTabToWorkspace={moveTabToWorkspace}
         onStartRename={startRename}
@@ -1299,6 +1218,8 @@ interface WorkspaceDraft {
   accentColor: string;
   compactMode: boolean;
   spellCheck: boolean;
+  fileTreeOnly: boolean;
+  showFileExtensions: boolean;
 }
 
 /** Convert workspace draft form state into the persisted settings shape. */
@@ -1310,6 +1231,8 @@ function toWorkspaceSettingsPartial(draft: WorkspaceDraft): Partial<WorkspaceSet
     accentColor: draft.accentColor,
     compactMode: draft.compactMode,
     spellCheck: draft.spellCheck,
+    fileTreeOnly: draft.fileTreeOnly,
+    showFileExtensions: draft.showFileExtensions,
   };
 }
 
@@ -1319,7 +1242,9 @@ function WorkspaceSettingsForm({
   profiles,
   onChange,
   allowCopy,
+  section = 0,
 }: {
+  section?: number;
   draft: WorkspaceDraft;
   profiles: { id: string; name: string }[];
   onChange: (next: WorkspaceDraft) => void;
@@ -1327,23 +1252,26 @@ function WorkspaceSettingsForm({
 }) {
   return (
     <div className="space-y-4">
-      <div className="space-y-1.5">
-        <label className="text-xs text-muted-foreground">Workspace Name</label>
+      {section === 0 && <>
+      <label className="block space-y-1.5">
+        <span className="text-sm text-muted-foreground">Workspace name</span>
         <input
           value={draft.name}
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
           className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
           placeholder="Workspace name"
         />
-      </div>
+      </label>
 
       <div className="space-y-1.5">
         <label className="text-xs text-muted-foreground">Color</label>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Workspace color">
           {WORKSPACE_COLOR_PALETTE.map((color) => (
             <button
               key={color}
               type="button"
+              aria-label={`Workspace color ${color}`}
+              aria-pressed={draft.color === color}
               onClick={() => onChange({ ...draft, color })}
               className={cn(
                 "h-6 w-6 rounded-full border-2 transition-transform hover:scale-110",
@@ -1357,12 +1285,22 @@ function WorkspaceSettingsForm({
 
       {allowCopy && (
         <div className="space-y-1.5">
-          <label className="text-xs text-muted-foreground">Duplicate Settings From</label>
+          <p className="text-xs text-muted-foreground">Duplicate settings from</p>
           <select
+            aria-label="Duplicate settings from"
             value={draft.copyFromProfileId}
-            onChange={(event) => onChange({ ...draft, copyFromProfileId: event.target.value })}
+            onChange={(event) => {
+              const copyFromProfileId = event.target.value;
+              const source = useEditorStore.getState().workspaceSettings[copyFromProfileId];
+              onChange({ ...draft, ...(source ? {
+                themeMode: source.themeMode, fontSize: source.fontSize, lineHeight: source.lineHeight,
+                accentColor: source.accentColor, compactMode: source.compactMode, spellCheck: source.spellCheck,
+                fileTreeOnly: source.fileTreeOnly, showFileExtensions: source.showFileExtensions,
+              } : {}), copyFromProfileId });
+            }}
             className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
           >
+            <option value="">Use chosen preferences</option>
             {profiles.map((profile) => (
               <option key={profile.id} value={profile.id}>{profile.name}</option>
             ))}
@@ -1370,13 +1308,16 @@ function WorkspaceSettingsForm({
         </div>
       )}
 
+      </>}
+      {section === 1 && <>
       <div className="space-y-2">
-        <label className="text-xs text-muted-foreground">Theme</label>
-        <div className="grid grid-cols-3 gap-2">
+        <p className="text-xs text-muted-foreground">Theme</p>
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme">
           {PRESET_THEME_OPTIONS.map((option) => (
             <button
               key={option.value}
               type="button"
+              aria-pressed={draft.themeMode === option.value}
               onClick={() => onChange({ ...draft, themeMode: option.value })}
               className={cn(
                 "rounded-md border px-2 py-2 text-[11px] font-medium transition-colors",
@@ -1392,39 +1333,15 @@ function WorkspaceSettingsForm({
         </div>
       </div>
 
-      <div className="space-y-2">
-        <label className="text-xs text-muted-foreground">Font Size ({draft.fontSize}px)</label>
-        <input
-          type="range"
-          min={12}
-          max={22}
-          step={1}
-          value={draft.fontSize}
-          onChange={(event) => onChange({ ...draft, fontSize: Number(event.target.value) })}
-          className="h-1.5 w-full cursor-pointer accent-primary"
-        />
-      </div>
-
-      <div className="space-y-2">
-        <label className="text-xs text-muted-foreground">Line Height ({draft.lineHeight.toFixed(1)})</label>
-        <input
-          type="range"
-          min={1.2}
-          max={2.2}
-          step={0.1}
-          value={draft.lineHeight}
-          onChange={(event) => onChange({ ...draft, lineHeight: Number(event.target.value) })}
-          className="h-1.5 w-full cursor-pointer accent-primary"
-        />
-      </div>
-
       <div className="space-y-1.5">
-        <label className="text-xs text-muted-foreground">Accent Color</label>
-        <div className="flex flex-wrap gap-1.5">
+        <p className="text-xs text-muted-foreground">Accent color</p>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Accent color">
           {TAG_PALETTE.map((color) => (
             <button
               key={color}
               type="button"
+              aria-label={`Accent color ${color}`}
+              aria-pressed={draft.accentColor === color}
               onClick={() => onChange({ ...draft, accentColor: color })}
               className={cn(
                 "h-6 w-6 rounded-full border-2 transition-transform hover:scale-110",
@@ -1436,9 +1353,44 @@ function WorkspaceSettingsForm({
         </div>
       </div>
 
+      </>}
+      {section === 2 && <>
+      <div className="setup-preview">
+        <p style={{ fontSize: draft.fontSize, lineHeight: draft.lineHeight }}>A little room to think. Adjust the text below until writing feels comfortable.</p>
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs text-muted-foreground">Font size ({draft.fontSize}px)</p>
+        <input
+          type="range"
+          aria-label="Font size"
+          aria-valuetext={`${draft.fontSize} pixels`}
+          min={12}
+          max={22}
+          step={1}
+          value={draft.fontSize}
+          onChange={(event) => onChange({ ...draft, fontSize: Number(event.target.value) })}
+          className="h-1.5 w-full cursor-pointer accent-primary"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-xs text-muted-foreground">Line height ({draft.lineHeight.toFixed(1)})</p>
+        <input
+          type="range"
+          aria-label="Line height"
+          min={1.2}
+          max={2.2}
+          step={0.1}
+          value={draft.lineHeight}
+          onChange={(event) => onChange({ ...draft, lineHeight: Number(event.target.value) })}
+          className="h-1.5 w-full cursor-pointer accent-primary"
+        />
+      </div>
+
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
+          aria-pressed={draft.compactMode}
           onClick={() => onChange({ ...draft, compactMode: !draft.compactMode })}
           className={cn(
             "rounded-md border px-2 py-1.5 text-xs transition-colors",
@@ -1449,6 +1401,7 @@ function WorkspaceSettingsForm({
         </button>
         <button
           type="button"
+          aria-pressed={draft.spellCheck}
           onClick={() => onChange({ ...draft, spellCheck: !draft.spellCheck })}
           className={cn(
             "rounded-md border px-2 py-1.5 text-xs transition-colors",
@@ -1458,6 +1411,18 @@ function WorkspaceSettingsForm({
           Spell Check
         </button>
       </div>
+      <div className="space-y-2 border-t border-border pt-3">
+        <button type="button" className="setup-toggle" role="switch" aria-checked={draft.fileTreeOnly}
+          onClick={() => onChange({ ...draft, fileTreeOnly: !draft.fileTreeOnly })}>
+          <span><strong>File tree only</strong><small>Hide account, workspace switcher, and destination links.</small></span>
+          <span aria-hidden>{draft.fileTreeOnly ? "On" : "Off"}</span>
+        </button>
+        <button type="button" className="setup-toggle" role="switch" aria-checked={draft.showFileExtensions}
+          onClick={() => onChange({ ...draft, showFileExtensions: !draft.showFileExtensions })}>
+          <span>Show file extensions</span><span aria-hidden>{draft.showFileExtensions ? "On" : "Off"}</span>
+        </button>
+      </div>
+      </>}
     </div>
   );
 }
@@ -1472,11 +1437,14 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
   const duplicateProfileSettings = useEditorStore((s) => s.duplicateProfileSettings);
   const updateWorkspaceSettings = useEditorStore((s) => s.updateWorkspaceSettings);
   const deleteProfile = useEditorStore((s) => s.deleteProfile);
+  const [removeWorkspaceId, setRemoveWorkspaceId] = useState<string | null>(null);
   const switchProfile = useEditorStore((s) => s.switchProfile);
 
   const active = profiles.find((p) => p.id === activeProfileId);
+  const WorkspaceIcon = active?.preset ? PRESET_ICON_BY_ID[active.preset] : Box;
   const [createOpen, setCreateOpen] = useState(false);
   const [createStep, setCreateStep] = useState(0);
+  const [editStep, setEditStep] = useState(0);
   const [editWorkspaceId, setEditWorkspaceId] = useState<string | null>(null);
 
   const buildDraft = useCallback((profileId: string, fallbackName: string, preset: WorkspacePresetId): WorkspaceDraft => {
@@ -1486,13 +1454,15 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
       name: fallbackName,
       color: presetDefaults?.color ?? "#7c3aed",
       preset,
-      copyFromProfileId: profileId,
+      copyFromProfileId: "",
       themeMode: sourceSettings?.themeMode ?? "dark",
       fontSize: sourceSettings?.fontSize ?? 14,
       lineHeight: sourceSettings?.lineHeight ?? 1.7,
       accentColor: sourceSettings?.accentColor ?? "#7c3aed",
       compactMode: sourceSettings?.compactMode ?? false,
       spellCheck: sourceSettings?.spellCheck ?? true,
+      fileTreeOnly: sourceSettings?.fileTreeOnly ?? false,
+      showFileExtensions: sourceSettings?.showFileExtensions ?? true,
     };
   }, [workspaceSettings]);
 
@@ -1511,18 +1481,21 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
     const profile = profiles.find((item) => item.id === workspaceId);
     if (!profile) return;
     const settings = workspaceSettings[workspaceId];
+    setEditStep(0);
     setEditWorkspaceId(workspaceId);
     setEditDraft({
       name: profile.name,
       color: profile.color,
       preset: profile.preset,
-      copyFromProfileId: workspaceId,
+      copyFromProfileId: "",
       themeMode: settings?.themeMode ?? "dark",
       fontSize: settings?.fontSize ?? 14,
       lineHeight: settings?.lineHeight ?? 1.7,
       accentColor: settings?.accentColor ?? "#7c3aed",
       compactMode: settings?.compactMode ?? false,
       spellCheck: settings?.spellCheck ?? true,
+      fileTreeOnly: settings?.fileTreeOnly ?? false,
+      showFileExtensions: settings?.showFileExtensions ?? true,
     });
   }, [profiles, workspaceSettings]);
 
@@ -1554,6 +1527,11 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
     setEditDraft(null);
   }, [duplicateProfileSettings, editDraft, editWorkspaceId, updateProfile, updateWorkspaceSettings]);
 
+  const removeWorkspace = profiles.find((profile) => profile.id === removeWorkspaceId);
+  const destination = profiles.find((profile) => profile.id === (removeWorkspaceId === activeProfileId
+    ? profiles.find((candidate) => candidate.id !== removeWorkspaceId)?.id
+    : activeProfileId));
+
   return (
     <>
       <DropdownMenu>
@@ -1565,120 +1543,134 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
             title="Switch workspace"
             aria-label={"Switch workspace, current workspace " + (active?.name ?? "Workspace")}
           >
-            <Box size={14} aria-hidden />
+            <span className="workspace-switch-icon" style={{ color: active?.color }}>
+              <WorkspaceIcon size={16} aria-hidden />
+            </span>
             <span className="workspace-switch-name truncate">{active?.name ?? "Workspace"}</span>
             <ChevronDown size={11} aria-hidden />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="workspace-switch-menu">
-          {profiles.map((profile) => {
-            return (
-              <DropdownMenuItem
-                key={profile.id}
-                onSelect={() => {
-                  switchProfile(profile.id);
-                  onWorkspaceChanged?.();
-                }}
-                className={cn("flex items-center gap-2 text-xs", profile.id === activeProfileId && "bg-accent")}
-              >
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: profile.color }} />
-                <span className="flex-1 truncate">{profile.name}</span>
-                <button
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openEditDialog(profile.id);
-                  }}
-                  className="text-muted-foreground hover:text-foreground"
-                  title="Edit workspace"
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                {profiles.length > 1 && (
-                  <button
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      deleteProfile(profile.id);
-                    }}
-                    className="text-muted-foreground hover:text-destructive"
-                    title="Delete workspace"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </DropdownMenuItem>
-            );
-          })}
+          <DropdownMenuRadioGroup value={activeProfileId} onValueChange={(id) => {
+            switchProfile(id);
+            onWorkspaceChanged?.();
+          }}>
+            {profiles.map((profile) => (
+              <DropdownMenuRadioItem key={profile.id} value={profile.id}>
+                <span className="min-w-0 truncate">{profile.name}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={openCreateDialog} className="text-xs">
-            <Plus className="mr-2 h-3 w-3" /> New Workspace
+          <DropdownMenuItem onSelect={openCreateDialog}>
+            <Plus size={16} /> New workspace
           </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger><Pencil size={16} /> Edit workspace</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {profiles.map((profile) => (
+                <DropdownMenuItem key={profile.id} onSelect={() => openEditDialog(profile.id)}>{profile.name}</DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {profiles.length > 1 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="text-destructive"><Trash2 size={16} /> Remove workspace</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {profiles.map((profile) => (
+                  <DropdownMenuItem key={profile.id} variant="destructive" onSelect={() => setRemoveWorkspaceId(profile.id)}>{profile.name}</DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-xl">
+      <Dialog open={Boolean(removeWorkspace && destination)} onOpenChange={(next) => { if (!next) setRemoveWorkspaceId(null); }}>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Create Workspace</DialogTitle>
+            <DialogTitle>Remove workspace?</DialogTitle>
             <DialogDescription>
-              Build a workspace with a preset and settings, similar to first-run setup.
+              Files, projects, and tasks from <strong>{removeWorkspace?.name}</strong> will move to <strong>{destination?.name}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRemoveWorkspaceId(null)}>Cancel</Button>
+            <Button variant="destructive" onClick={() => {
+              if (removeWorkspaceId) deleteProfile(removeWorkspaceId);
+              setRemoveWorkspaceId(null);
+            }}>Remove workspace</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="workflow-dialog workspace-create-dialog">
+          <DialogHeader>
+            <DialogTitle>{["A space for your next idea", "Give it a name", "Make it feel like yours", "Set your writing rhythm"][createStep]}</DialogTitle>
+            <DialogDescription>
+              {["Keep work, study, and personal notes in separate spaces. Pick a starting point; you can change everything later.", "Choose a name and colour so this workspace is easy to find.", "Pick a theme and accent. These preferences belong to this workspace.", "Set comfortable text spacing and choose how your editor behaves."][createStep]}
             </DialogDescription>
           </DialogHeader>
 
-          {createStep === 0 ? (
-            <div className="space-y-3">
-              <p className="text-xs text-muted-foreground">Choose a preset</p>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-                {WORKSPACE_PRESETS.map((preset) => {
-                  const Icon = PRESET_ICON_BY_ID[preset.id];
-                  const selected = createDraft.preset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setCreateDraft({
-                        ...createDraft,
-                        preset: preset.id,
-                        color: preset.color,
-                        themeMode: (preset.settings.themeMode as WorkspaceSettings["themeMode"]) ?? createDraft.themeMode,
-                        fontSize: preset.settings.fontSize ?? createDraft.fontSize,
-                        lineHeight: preset.settings.lineHeight ?? createDraft.lineHeight,
-                        accentColor: preset.settings.accentColor ?? createDraft.accentColor,
-                        compactMode: preset.settings.compactMode ?? createDraft.compactMode,
-                        spellCheck: preset.settings.spellCheck ?? createDraft.spellCheck,
-                      })}
-                      className={cn(
-                        "rounded-md border p-3 text-left transition-colors",
-                        selected ? "border-primary bg-primary/10" : "border-input hover:border-muted-foreground/40"
-                      )}
-                    >
-                      <div className="mb-2 flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: preset.color }} />
-                        <Icon className="h-3.5 w-3.5" />
-                        <span className="text-xs font-medium">{preset.label}</span>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">{preset.description}</p>
-                    </button>
-                  );
-                })}
+          <SetupSteps labels={["Start", "Name", "Appearance", "Writing"]} step={createStep} onChange={setCreateStep} />
+          <div className="workflow-dialog-body">
+            {createStep === 0 ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+                  {WORKSPACE_PRESETS.map((preset) => {
+                    const Icon = PRESET_ICON_BY_ID[preset.id];
+                    const selected = createDraft.preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        aria-pressed={selected}
+                        type="button"
+                        onClick={() => setCreateDraft({
+                          ...createDraft,
+                          preset: preset.id,
+                          color: preset.color,
+                          themeMode: (preset.settings.themeMode as WorkspaceSettings["themeMode"]) ?? createDraft.themeMode,
+                          fontSize: preset.settings.fontSize ?? createDraft.fontSize,
+                          lineHeight: preset.settings.lineHeight ?? createDraft.lineHeight,
+                          accentColor: preset.settings.accentColor ?? createDraft.accentColor,
+                          compactMode: preset.settings.compactMode ?? createDraft.compactMode,
+                          spellCheck: preset.settings.spellCheck ?? createDraft.spellCheck,
+                        })}
+                        className={cn(
+                          "rounded-md border p-3 text-left transition-colors",
+                          selected ? "border-primary bg-primary/10" : "border-input hover:border-muted-foreground/40"
+                        )}
+                      >
+                        <div className="mb-2 flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-full" style={{ background: preset.color }} />
+                          <Icon className="h-3.5 w-3.5" />
+                          <span className="text-xs font-medium">{preset.label}</span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">{preset.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ) : (
-            <WorkspaceSettingsForm
-              draft={createDraft}
-              profiles={profiles}
-              onChange={setCreateDraft}
-              allowCopy
-            />
-          )}
+            ) : (
+              <WorkspaceSettingsForm
+                draft={createDraft}
+                section={createStep - 1}
+                profiles={profiles}
+                onChange={setCreateDraft}
+                allowCopy
+              />
+            )}
+          </div>
 
           <DialogFooter>
             {createStep > 0 && (
-              <Button variant="outline" size="sm" onClick={() => setCreateStep(0)}>Back</Button>
+              <Button variant="outline" size="sm" onClick={() => setCreateStep((step) => step - 1)}>Back</Button>
             )}
-            {createStep === 0 ? (
-              <Button size="sm" onClick={() => setCreateStep(1)}>Next</Button>
+            {createStep < 3 ? (
+              <Button size="sm" onClick={() => setCreateStep((step) => step + 1)}>Continue</Button>
             ) : (
-              <Button size="sm" onClick={submitCreate}>Create Workspace</Button>
+              <Button size="sm" onClick={submitCreate}>Create workspace</Button>
             )}
           </DialogFooter>
         </DialogContent>
@@ -1693,17 +1685,16 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
           }
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="workflow-dialog workspace-create-dialog">
           <DialogHeader>
-            <DialogTitle>Workspace Settings</DialogTitle>
-            <DialogDescription>
-              Edit preset, color, and writing preferences for this workspace.
-            </DialogDescription>
+            <DialogTitle>{editDraft?.name || "Workspace"} settings</DialogTitle>
+            <DialogDescription>{["A name, a colour, and a starting point for your space.", "Choose a look that helps you focus.", "Make the editor comfortable for the way you write."][editStep]}</DialogDescription>
           </DialogHeader>
 
+          <SetupSteps labels={["Workspace", "Appearance", "Writing"]} step={editStep} onChange={setEditStep} allowJump />
           {editDraft && (
-            <div className="space-y-4">
-              <div className="space-y-1.5">
+            <div className="workflow-dialog-body space-y-4">
+              {editStep === 0 && <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">Preset</label>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {WORKSPACE_PRESETS.map((preset) => {
@@ -1712,6 +1703,7 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
                     return (
                       <button
                         key={preset.id}
+                        aria-pressed={selected}
                         type="button"
                         onClick={() => setEditDraft({
                           ...editDraft,
@@ -1735,9 +1727,10 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
                     );
                   })}
                 </div>
-              </div>
+              </div>}
 
               <WorkspaceSettingsForm
+                section={editStep}
                 draft={editDraft}
                 profiles={profiles.filter((profile) => profile.id !== editWorkspaceId)}
                 onChange={setEditDraft}
@@ -1757,8 +1750,14 @@ export function ProfileSelector({ onWorkspaceChanged }: { onWorkspaceChanged?: (
             >
               Cancel
             </Button>
+            <Button variant="ghost" size="sm" onClick={() => {
+              const id = editWorkspaceId;
+              submitEdit();
+              if (id) switchProfile(id);
+              document.dispatchEvent(new CustomEvent("open-settings", { detail: { open: true, section: "appearance" } }));
+            }}>All settings</Button>
             <Button size="sm" onClick={submitEdit}>
-              Save Workspace
+              Save changes
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1777,7 +1776,6 @@ function FileTreeToolbar({
   createWhiteboard,
   createMindmap,
   createKanban,
-  createPdf,
   createFolder,
   sortAsc,
   setSortAsc,
@@ -1799,7 +1797,6 @@ function FileTreeToolbar({
   createWhiteboard: (folderId?: string | null) => void;
   createMindmap: (folderId?: string | null) => void;
   createKanban: (folderId?: string | null) => void;
-  createPdf: (folderId?: string | null) => void;
   createFolder: (name: string, parentId?: string | null) => void;
   sortAsc: boolean | null;
   setSortAsc: React.Dispatch<React.SetStateAction<boolean | null>>;
@@ -1840,7 +1837,7 @@ function FileTreeToolbar({
             <DropdownMenuItem onClick={() => createKanban()}>
               <KanbanSquare className="mr-2 h-3.5 w-3.5" /> Kanban
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => createPdf()}>
+            <DropdownMenuItem onClick={() => requestWorkspaceImport({ pdfOnly: true })}>
               <FileType className="mr-2 h-3.5 w-3.5" /> PDF
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -1865,6 +1862,7 @@ function FileTreeToolbar({
             <Button
               variant="ghost"
               size="icon"
+              aria-label={sortAsc === null ? "Sort files A to Z" : sortAsc ? "Sort files Z to A" : "Reset file sort"}
               onClick={() =>
                 setSortAsc((prev) =>
                   prev === null ? true : prev === true ? false : null
@@ -1893,6 +1891,8 @@ function FileTreeToolbar({
             <Button
               variant="ghost"
               size="icon"
+              aria-label="Sort files by type"
+              aria-pressed={sortByType}
               onClick={() => setSortByType((prev) => !prev)}
               className={cn(
                 toolbarButtonSize,
@@ -1913,6 +1913,7 @@ function FileTreeToolbar({
             <Button
               variant="ghost"
               size="icon"
+              aria-label={expandedCount > 0 ? "Collapse folders" : "Expand folders"}
               onClick={expandedCount > 0 ? collapseAll : expandAll}
               className={cn(toolbarButtonSize, "text-muted-foreground hover:text-foreground")}
             >
@@ -1933,6 +1934,8 @@ function FileTreeToolbar({
             <Button
               variant="ghost"
               size="icon"
+              aria-label="Filter files by tag"
+              aria-expanded={tagFilterOpen}
               onClick={() => setTagFilterOpen((prev) => !prev)}
               className={cn(
                 toolbarButtonSize,
@@ -1984,6 +1987,7 @@ function FileTreeToolbar({
 
 /** Tag filter panel and active-tag chips shown above the tree. */
 function FileTreeTagFilterPanel({
+  onEdit,
   tagFilterOpen,
   allTags,
   activeTagFilters,
@@ -1991,6 +1995,7 @@ function FileTreeTagFilterPanel({
   toggleTagFilter,
   getTagColor,
 }: {
+  onEdit: () => void;
   tagFilterOpen: boolean;
   allTags: string[];
   activeTagFilters: Set<string>;
@@ -2000,10 +2005,11 @@ function FileTreeTagFilterPanel({
 }) {
   return (
     <>
+      {tagFilterOpen && allTags.length === 0 && <p className="file-tree-empty">No tags to filter by</p>}
       {tagFilterOpen && allTags.length > 0 && (
-        <div className="px-2 py-1.5 border-b border-border/50 bg-muted/30">
+        <div className="file-tree-tag-panel">
           <div className="flex items-center justify-between mb-1">
-            <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Filter by Tags</p>
+            <p className="text-xs font-medium text-muted-foreground">Filter by tag</p>
             {activeTagFilters.size > 0 && (
               <button
                 onClick={clearTagFilters}
@@ -2018,8 +2024,9 @@ function FileTreeTagFilterPanel({
               <button
                 key={tag}
                 onClick={() => toggleTagFilter(tag)}
+                aria-pressed={activeTagFilters.has(tag)}
                 className={cn(
-                  "rounded-sm px-1.5 py-0.5 text-[10px] border transition-colors",
+                  "file-tree-tag-chip border transition-colors",
                   activeTagFilters.has(tag)
                     ? "border-transparent font-medium"
                     : "border-border text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -2041,26 +2048,24 @@ function FileTreeTagFilterPanel({
       )}
 
       {!tagFilterOpen && activeTagFilters.size > 0 && (
-        <div className="flex items-center gap-1 px-2 py-1 border-b border-border/50 bg-muted/30">
-          <Filter className="h-2.5 w-2.5 shrink-0 text-muted-foreground" />
-          <div className="flex flex-wrap gap-0.5 flex-1">
+        <div className="flex items-start gap-2 px-2 py-1.5 text-muted-foreground">
+          <button className="workspace-icon-button" aria-label="Edit tag filters" onClick={onEdit}><Filter size={15} aria-hidden /></button>
+          <div className="flex min-w-0 flex-1 flex-wrap gap-1">
             {Array.from(activeTagFilters).map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-0.5 rounded-sm px-1 py-0 text-[9px] leading-tight"
-                style={{
-                  background: `${getTagColor(tag)}20`,
-                  color: getTagColor(tag),
-                }}
+                className="inline-flex max-w-full items-center gap-1 rounded-sm bg-muted px-1.5 text-xs"
               >
-                #{tag}
-                <button onClick={() => toggleTagFilter(tag)} className="opacity-60 hover:opacity-100">×</button>
+                <span className="truncate">#{tag}</span>
+                <button aria-label={`Remove ${tag} filter`} onClick={() => toggleTagFilter(tag)} className="grid size-5 shrink-0 place-items-center rounded-sm hover:text-foreground"><X size={12} aria-hidden /></button>
               </span>
             ))}
           </div>
           <button
             onClick={clearTagFilters}
-            className="text-muted-foreground hover:text-foreground"
+            aria-label="Clear all tag filters"
+            title="Clear all tag filters"
+            className="grid size-6 shrink-0 place-items-center rounded-sm hover:bg-muted hover:text-foreground"
           >
             <X className="h-3 w-3" />
           </button>
@@ -2095,7 +2100,7 @@ function FileTreeRootArea({
   createMindmap,
   createKanban,
   createPdf,
-  createFolder,
+  requestCreateFolder,
 }: {
   onRootDragOver: (e: React.DragEvent) => void;
   onRootDrop: (e: React.DragEvent) => void;
@@ -2120,7 +2125,7 @@ function FileTreeRootArea({
   createMindmap: (folderId?: string | null) => void;
   createKanban: (folderId?: string | null) => void;
   createPdf: (folderId?: string | null) => void;
-  createFolder: (name: string, parentId?: string | null) => void;
+  requestCreateFolder: () => void;
 }) {
   return (
     <ContextMenu>
@@ -2174,13 +2179,6 @@ function FileTreeRootArea({
 
           {(visibleFoldersByParent.get(null) ?? []).map((folder) => renderFolder(folder, 0))}
 
-          {visibleFolderIds.size > 0 && unpinnedRootTabs.length > 0 && (
-            <div className="mt-1 pt-1 border-t border-border/50">
-              <p className="px-2 py-0.5 text-[10px] text-muted-foreground/50 uppercase tracking-wider">
-                Unsorted
-              </p>
-            </div>
-          )}
           {unpinnedRootTabs.map((tab) => (
             <FileItem
               key={tab.id}
@@ -2195,8 +2193,8 @@ function FileTreeRootArea({
             />
           ))}
 
-          {onlineTabs.length === 0 && (
-            <p className="px-3 py-4 text-center text-[10px] text-muted-foreground/50">
+          {onlineTabs.length === 0 && visibleFolderIds.size === 0 && (
+            <p className="file-tree-empty">
               No files yet
             </p>
           )}
@@ -2204,24 +2202,25 @@ function FileTreeRootArea({
           <div className="min-h-[40px]" />
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem onClick={() => requestCreateTab()}>
-          <Plus className="mr-2 h-3.5 w-3.5" /> New File
+      <ContextMenuContent aria-label="Workspace file actions">
+        <ContextMenuItem onSelect={() => requestCreateTab()}>
+          <Plus className="mr-2 h-3.5 w-3.5" /> New note
         </ContextMenuItem>
         <ContextMenuItem onClick={() => createWhiteboard()}>
-          <PenTool className="mr-2 h-3.5 w-3.5" /> New Whiteboard
+          <PenTool className="mr-2 h-3.5 w-3.5" /> New whiteboard
         </ContextMenuItem>
         <ContextMenuItem onClick={() => createMindmap()}>
-          <GitBranch className="mr-2 h-3.5 w-3.5" /> New Mindmap
+          <GitBranch className="mr-2 h-3.5 w-3.5" /> New mind map
         </ContextMenuItem>
         <ContextMenuItem onClick={() => createKanban()}>
-          <KanbanSquare className="mr-2 h-3.5 w-3.5" /> New Kanban
+          <KanbanSquare className="mr-2 h-3.5 w-3.5" /> New task board
         </ContextMenuItem>
         <ContextMenuItem onClick={() => createPdf()}>
-          <FileType className="mr-2 h-3.5 w-3.5" /> New PDF
+          <FileType className="mr-2 h-3.5 w-3.5" /> Import PDF
         </ContextMenuItem>
-        <ContextMenuItem onClick={() => createFolder("New Folder")}>
-          <FolderPlus className="mr-2 h-3.5 w-3.5" /> New Folder
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={requestCreateFolder}>
+          <FolderPlus className="mr-2 h-3.5 w-3.5" /> New folder
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -2239,8 +2238,6 @@ function LocalFilesDrawer({
   activeTabId,
   switchTab,
   syncLocalTabToOnline,
-  profiles,
-  moveTabToWorkspace,
   hideMd,
 }: {
   localDrawerOpen: boolean;
@@ -2252,8 +2249,6 @@ function LocalFilesDrawer({
   activeTabId: string | null;
   switchTab: (id: string) => void;
   syncLocalTabToOnline: (id: string) => void;
-  profiles: { id: string; name: string; color: string }[];
-  moveTabToWorkspace: (tabId: string, workspaceId: string) => void;
   hideMd: boolean;
 }) {
   return (
@@ -2288,66 +2283,17 @@ function LocalFilesDrawer({
             ) : (
               [...localTabs]
                 .sort((a, b) => a.title.localeCompare(b.title))
-                .map((tab) => {
-                  const LocalTabIcon = getTabIcon(tab);
-                  return (
-                    <div
-                      key={`local-${tab.id}`}
-                      className={cn(
-                        "group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/50 transition-colors",
-                        tab.id === activeTabId && "bg-accent text-accent-foreground"
-                      )}
-                    >
-                      <button
-                        onClick={() => switchTab(tab.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
-                      >
-                        <LocalTabIcon className="h-3.5 w-3.5 shrink-0" style={tab.iconColor ? { color: tab.iconColor } : undefined} />
-                        <span className="truncate">{hideMd ? tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "") : tab.title}</span>
-                      </button>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              syncLocalTabToOnline(tab.id);
-                            }}
-                          >
-                            <CloudUpload className="h-3.5 w-3.5" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="left">Sync to Online</TooltipContent>
-                      </Tooltip>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="min-w-[170px]">
-                          {profiles.map((profile) => (
-                            <DropdownMenuItem
-                              key={profile.id}
-                              onClick={() => moveTabToWorkspace(tab.id, profile.id)}
-                              className={cn(profile.id === getTabWorkspaceId(tab) && "bg-accent")}
-                            >
-                              <span className="h-2.5 w-2.5 rounded-full" style={{ background: profile.color }} />
-                              <span className="truncate">Move to {profile.name}</span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  );
-                })
+                .map((tab) => (
+                  <div key={`local-${tab.id}`} className="local-file-entry">
+                    <FileItem tab={tab} isActive={tab.id === activeTabId}
+                      onSwitch={() => switchTab(tab.id)}
+                      onClose={() => useEditorStore.getState().deleteTab(tab.id)}
+                      hideMd={hideMd} mobile={mobile} />
+                    <button className="workspace-icon-button local-file-sync"
+                      aria-label={`Sync ${tab.title} to cloud`} title="Sync to cloud"
+                      onClick={() => syncLocalTabToOnline(tab.id)}><CloudUpload size={15} /></button>
+                  </div>
+                ))
             )}
           </div>
         </div>
@@ -2357,18 +2303,31 @@ function LocalFilesDrawer({
 }
 
 // ── Main FileTree component ───────────────────────────────────────────────
-export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolbarVisible = true }: { mobile?: boolean; onMobileClose?: () => void; embedded?: boolean; projectScope?: string; toolbarVisible?: boolean } = {}) {
+export function FileTree({
+  mobile, onMobileClose, embedded, projectScope, itemsExpanded = true, itemsId, renderHeader, onRequestFolder,
+}: {
+  mobile?: boolean;
+  onMobileClose?: () => void;
+  embedded?: boolean;
+  projectScope?: string;
+  itemsExpanded?: boolean;
+  itemsId?: string;
+  renderHeader?: (treeOptions: React.ReactNode) => React.ReactNode;
+  onRequestFolder?: () => void;
+} = {}) {
   const fileTreeOpen = useEditorStore((s) => s.fileTreeOpen);
   const toggleFileTree = useEditorStore((s) => s.toggleFileTree);
   const fileTreeWidth = useEditorStore((s) => s.settings.fileTreeWidth);
   const updateSettings = useEditorStore((s) => s.updateSettings);
   const tabs = useEditorStore((s) => s.tabs);
   const documentMeta = useEditorStore((s) => s.projectData.documents);
+  const projects = useEditorStore((s) => s.projectData.projects);
   const activeProfileId = useEditorStore((s) => s.activeProfileId);
   const folders = useEditorStore((s) => s.folders);
-  const createFolder = useEditorStore((s) => s.createFolder);
+  const addFolder = useEditorStore((s) => s.createFolder);
   const createDocument = useEditorStore((s) => s.createProjectDocument);
   const scopeFolder = useEditorStore((s) => projectScope ? s.projectData.projects[projectScope]?.folderId : undefined);
+  const createFolder = (name: string, parentId?: string | null) => addFolder(name, parentId ?? scopeFolder);
   const createFromTree = (type: Tab["noteType"], folderId?: string | null) => {
     createDocument(type, undefined, folderId ?? scopeFolder);
     onMobileClose?.();
@@ -2377,27 +2336,26 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
   const createWhiteboard = (folderId?: string | null) => createFromTree("whiteboard", folderId);
   const createMindmap = (folderId?: string | null) => createFromTree("mindmap", folderId);
   const createKanban = (folderId?: string | null) => createFromTree("kanban", folderId);
-  const createPdf = (folderId?: string | null) => createFromTree("pdf", folderId);
+  const createPdf = (folderId?: string | null) => requestWorkspaceImport({ folderId: folderId ?? scopeFolder ?? null, pdfOnly: true });
   const selectTab = useEditorStore((s) => s.switchTab);
   const switchTab = useCallback((id: string) => { selectTab(id); onMobileClose?.(); }, [selectTab, onMobileClose]);
   const deleteTab = useEditorStore((s) => s.deleteTab);
   const syncLocalTabToOnline = useEditorStore((s) => s.syncLocalTabToOnline);
   const moveTabToFolder = useEditorStore((s) => s.moveTabToFolder);
-  const moveTabToWorkspace = useEditorStore((s) => s.moveTabToWorkspace);
   const moveFolderToParent = useEditorStore((s) => s.moveFolderToParent);
   const activeTabId = useEditorStore((s) => s.activeTabId);
-  const profiles = useEditorStore((s) => s.profiles);
+  const visibleTabId = useEditorStore((s) => s.viewMode === "graph" ? null : s.activeTabId);
   const hideMd = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
-  const getAllTags = useEditorStore((s) => s.getAllTags);
   const tagColors = useEditorStore((s) => s.tagColors);
 
+  const hasLocalDrawer = isTauri();
   const onlineTabs = useMemo(
-    () => tabs.filter((t) => t.origin !== "local" && getTabWorkspaceId(t) === activeProfileId && (!projectScope || documentMeta[t.id]?.projectId === projectScope)),
-    [tabs, activeProfileId, projectScope, documentMeta]
+    () => tabs.filter((t) => (!hasLocalDrawer || t.origin !== "local") && getTabWorkspaceId(t) === activeProfileId && (!projectScope || documentMeta[t.id]?.projectId === projectScope)),
+    [tabs, activeProfileId, projectScope, documentMeta, hasLocalDrawer]
   );
   const localTabs = useMemo(
-    () => tabs.filter((t) => t.origin === "local" && getTabWorkspaceId(t) === activeProfileId),
-    [tabs, activeProfileId]
+    () => tabs.filter((t) => t.origin === "local" && getTabWorkspaceId(t) === activeProfileId && (!projectScope || documentMeta[t.id]?.projectId === projectScope)),
+    [tabs, activeProfileId, projectScope, documentMeta]
   );
 
   /** Get the color for a tag, falling back to the default palette color */
@@ -2422,7 +2380,7 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
   const [sortAsc, setSortAsc] = useState<boolean | null>(null);
   const [sortByType, setSortByType] = useState(false);
   // Tag filter
-  const [activeTagFilters, setActiveTagFilters] = useState<Set<string>>(new Set());
+  const [tagFilters, setActiveTagFilters] = useState<Set<string>>(new Set());
   const [tagFilterOpen, setTagFilterOpen] = useState(false);
   const [localDrawerOpen, setLocalDrawerOpen] = useState(() => isTauri());
   const [localDrawerHeight, setLocalDrawerHeight] = useState(() => {
@@ -2436,7 +2394,8 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
   const pendingLocalDrawerHeightRef = useRef(localDrawerHeight);
   const [mobileDraggedTabId, setMobileDraggedTabId] = useState<string | null>(null);
 
-  const allTags = getAllTags();
+  const allTags = useMemo(() => [...new Set([...onlineTabs, ...localTabs].flatMap((tab) => tab.tags))].sort(), [onlineTabs, localTabs]);
+  const activeTagFilters = useMemo(() => new Set(allTags.filter((tag) => tagFilters.has(tag))), [allTags, tagFilters]);
 
   const toggleTagFilter = useCallback((tag: string) => {
     setActiveTagFilters((prev) => {
@@ -2501,8 +2460,17 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
     return map;
   }, [folders, folderIdSet]);
 
-  // Render all folders, including empty ones, so newly created folders are immediately visible.
-  const visibleFolderIds = new Set<string>(folders.map((folder) => folder.id));
+  const visibleFolderIds = new Set<string>();
+  const otherWorkspaceFolders = new Set(Object.values(projects)
+    .filter((project) => project.workspaceId !== activeProfileId)
+    .map((project) => project.folderId));
+  const pendingFolders = [...(foldersByParent.get(scopeFolder ?? null) ?? [])];
+  while (pendingFolders.length > 0) {
+    const folder = pendingFolders.pop()!;
+    if (visibleFolderIds.has(folder.id) || folder.id === scopeFolder || otherWorkspaceFolders.has(folder.id)) continue;
+    visibleFolderIds.add(folder.id);
+    pendingFolders.push(...(foldersByParent.get(folder.id) ?? []));
+  }
 
   /** Collapse every expanded folder in the file tree. */
   const collapseAll = () => setExpandedFolders(new Set());
@@ -2513,7 +2481,7 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
   for (const [parentId, children] of foldersByParent.entries()) {
     const visibleChildren = children.filter((folder) => visibleFolderIds.has(folder.id));
     if (visibleChildren.length > 0) {
-      visibleFoldersByParent.set(parentId, visibleChildren);
+      visibleFoldersByParent.set(parentId === scopeFolder ? null : parentId, visibleChildren);
     }
   }
 
@@ -2544,7 +2512,7 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
   }
 
   // Root-level tabs (no folder), filtered
-  let rootTabs = onlineTabs.filter((t) => !t.folderId && tabPassesFilter(t));
+  let rootTabs = onlineTabs.filter((t) => (!t.folderId || !visibleFolderIds.has(t.folderId)) && tabPassesFilter(t));
   if (sortByType) rootTabs = [...rootTabs].sort((a, b) => (a.noteType ?? "note").localeCompare(b.noteType ?? "note"));
   if (sortAsc === true) rootTabs = [...rootTabs].sort((a, b) => a.title.localeCompare(b.title));
   else if (sortAsc === false) rootTabs = [...rootTabs].sort((a, b) => b.title.localeCompare(a.title));
@@ -2555,7 +2523,7 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
   // Drop on root area — move file out of folder
   const onRootDragOver = (e: React.DragEvent) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes("Files") ? "copy" : "move";
   };
   /**
    * Handle dropping a tab or folder onto the root area.
@@ -2563,13 +2531,21 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
    */
   function onRootDrop(e: React.DragEvent): void {
     e.preventDefault();
+    if (e.dataTransfer.files.length) {
+      e.stopPropagation();
+      requestWorkspaceImport({ files: Array.from(e.dataTransfer.files), folderId: scopeFolder ?? null });
+      return;
+    }
     const folderId = e.dataTransfer.getData("text/folder-id");
     if (folderId) {
-      moveFolderToParent(folderId, null);
+      moveFolderToParent(folderId, scopeFolder ?? null);
       return;
     }
     const tabId = e.dataTransfer.getData("text/tab-id");
-    if (tabId) moveTabToFolder(tabId, null);
+    if (tabId) {
+      if (projectScope) useEditorStore.getState().assignDocument(tabId, projectScope);
+      moveTabToFolder(tabId, scopeFolder ?? null);
+    }
   }
 
   // Uncollapse strip when file tree is closed (desktop only)
@@ -2654,13 +2630,52 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
     window.addEventListener("mouseup", onUp);
   } : undefined;
 
+  const TreeContainer = embedded ? "div" : "aside";
+  const expandedCount = [...expandedFolders].filter((id) => visibleFolderIds.has(id)).length;
   return (
-    <aside
+    <TreeContainer
       data-embedded={embedded || undefined}
       className={cn("relative flex h-full flex-col border-r border-border bg-card overflow-hidden")}
-      style={!mobile ? { width: `var(--filetree-drag-width, ${fileTreeWidth}px)`, maxWidth: "100vw" } : undefined}
+      style={!mobile && !embedded ? { width: `var(--filetree-drag-width, ${fileTreeWidth}px)`, maxWidth: "100vw" } : undefined}
     >
-      {toolbarVisible && <FileTreeToolbar
+      {renderHeader?.(
+        <>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger><ArrowDownAZ size={16} /> Sort files</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup value={sortAsc === null ? "default" : sortAsc ? "ascending" : "descending"}
+                onValueChange={(value) => setSortAsc(value === "default" ? null : value === "ascending")}>
+                <DropdownMenuRadioItem value="default">Default order</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="ascending">Name A to Z</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="descending">Name Z to A</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={sortByType} onCheckedChange={setSortByType}>Sort by file type</DropdownMenuCheckboxItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={!allTags.length}><Tag size={16} /> Filter by tag</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {allTags.map((tag) => (
+                <DropdownMenuCheckboxItem key={tag} checked={activeTagFilters.has(tag)}
+                  onSelect={(event) => event.preventDefault()} onCheckedChange={() => toggleTagFilter(tag)}>
+                  {tag}
+                </DropdownMenuCheckboxItem>
+              ))}
+              {activeTagFilters.size > 0 && (
+                <DropdownMenuItem onSelect={clearTagFilters}>Clear tag filters</DropdownMenuItem>
+              )}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem disabled={expandedCount === visibleFolderIds.size} onSelect={expandAll}>
+            <ChevronsUpDown size={16} /> Expand all folders
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!expandedCount} onSelect={collapseAll}>
+            <ChevronsDownUp size={16} /> Collapse all folders
+          </DropdownMenuItem>
+        </>
+      )}
+      {!embedded && <FileTreeToolbar
         mobile={mobile}
         onMobileClose={onMobileClose}
         toolbarButtonSize={toolbarButtonSize}
@@ -2669,13 +2684,12 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
         createWhiteboard={createWhiteboard}
         createMindmap={createMindmap}
         createKanban={createKanban}
-        createPdf={createPdf}
         createFolder={createFolder}
         sortAsc={sortAsc}
         setSortAsc={setSortAsc}
         sortByType={sortByType}
         setSortByType={setSortByType}
-        expandedCount={expandedFolders.size}
+        expandedCount={expandedCount}
         collapseAll={collapseAll}
         expandAll={expandAll}
         tagFilterOpen={tagFilterOpen}
@@ -2684,7 +2698,9 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
         toggleFileTree={toggleFileTree}
       />}
 
+      <div id={itemsId} className={cn("file-tree-items flex min-h-0 flex-1 flex-col", embedded && "navigator-files")} hidden={!itemsExpanded}>
       <FileTreeTagFilterPanel
+        onEdit={() => setTagFilterOpen(true)}
         tagFilterOpen={tagFilterOpen}
         allTags={allTags}
         activeTagFilters={activeTagFilters}
@@ -2699,14 +2715,14 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
         onlineTabs={onlineTabs}
         showFavourites={!embedded}
         tabPassesFilter={tabPassesFilter}
-        activeTabId={activeTabId}
+        activeTabId={visibleTabId}
         switchTab={switchTab}
         deleteTab={deleteTab}
         hideMd={hideMd}
         mobile={mobile}
         mobileDraggedTabId={mobileDraggedTabId}
         startMobileDrag={startMobileDrag}
-        dropMobileDraggedTab={dropMobileDraggedTab}
+        dropMobileDraggedTab={(folderId) => dropMobileDraggedTab(folderId ?? scopeFolder ?? null)}
         cancelMobileDrag={cancelMobileDrag}
         visibleFoldersByParent={visibleFoldersByParent}
         renderFolder={renderFolder}
@@ -2717,25 +2733,24 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
         createMindmap={createMindmap}
         createKanban={createKanban}
         createPdf={createPdf}
-        createFolder={createFolder}
+        requestCreateFolder={onRequestFolder ?? (() => createFolder("New Folder"))}
       />
 
-      {isTauri() && (
+      {hasLocalDrawer && (
         <LocalFilesDrawer
           localDrawerOpen={localDrawerOpen}
           setLocalDrawerOpen={setLocalDrawerOpen}
-          localTabs={localTabs}
+          localTabs={localTabs.filter(tabPassesFilter)}
           mobile={mobile}
           onLocalDrawerResizeMouseDown={onLocalDrawerResizeMouseDown}
           localDrawerHeight={localDrawerHeight}
-          activeTabId={activeTabId}
+          activeTabId={visibleTabId}
           switchTab={switchTab}
           syncLocalTabToOnline={syncLocalTabToOnline}
-          profiles={profiles}
-          moveTabToWorkspace={moveTabToWorkspace}
           hideMd={hideMd}
         />
       )}
+      </div>
       {/* Profile selector — bottom */}
       {!embedded && <div className="flex items-center px-2 py-1.5 border-t border-border">
         <ProfileSelector />
@@ -2748,6 +2763,6 @@ export function FileTree({ mobile, onMobileClose, embedded, projectScope, toolba
           className="filetree-resize absolute inset-y-0 right-0 w-1 cursor-col-resize hover:bg-primary/30 active:bg-primary/50 transition-colors z-10"
         />
       )}
-    </aside>
+    </TreeContainer>
   );
 }

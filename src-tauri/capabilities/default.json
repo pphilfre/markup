@@ -17,6 +17,7 @@
     "oauth:allow-cancel",
     "dialog:default",
     "fs:default",
+    "fs:allow-write-file",
     "fs:allow-font-read-recursive",
     "clipboard-manager:default",
     {

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect } from "react";
 import { useQuery as useConvexQuery, useMutation as useConvexMutation } from "convex/react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { api } from "../../convex/_generated/api";
 import type { DbProvider } from "@/lib/db-provider";
 import { apiBase, getDesktopToken, isTauri } from "@/lib/tauri";
@@ -78,7 +78,10 @@ export type DbMutationMap = {
 export type DbQueryKey = keyof DbQueryMap;
 export type DbMutationKey = keyof DbMutationMap;
 
+type QueryStatus<T> = { data: T | undefined; error: unknown; retry: () => void };
+
 export interface DbHooks {
+  useQueryStatus<K extends DbQueryKey>(key: K, args: DbQueryMap[K]["args"] | "skip"): QueryStatus<DbQueryMap[K]["result"]>;
   useQuery<K extends DbQueryKey>(
     key: K,
     args: DbQueryMap[K]["args"] | "skip"
@@ -206,6 +209,7 @@ async function postDbMutation<K extends DbMutationKey>(
 }
 
 const convexHooks: DbHooks = {
+  useQueryStatus: (key, args) => ({ data: useConvexQuery(convexQueryMap[key] as never, args as never) as never, error: null, retry: () => {} }),
   useQuery: (key, args) => {
     const ref = convexQueryMap[key];
     return useConvexQuery(ref as never, args as never) as never;
@@ -217,12 +221,13 @@ const convexHooks: DbHooks = {
 };
 
 const postgresHooks: DbHooks = {
-  useQuery: (key, args) => {
+  useQuery: (key, args) => postgresHooks.useQueryStatus(key, args).data,
+  useQueryStatus: (key, args) => {
     const argsKey = args === "skip" ? null : JSON.stringify(args);
     const refreshInterval = POSTGRES_POLLING_MS[key] ?? 0;
     const swrKey = argsKey ? ["postgres-query", key, argsKey] : null;
 
-    const { data, error } = useSWR(
+    const { data, error, mutate } = useSWR(
       swrKey,
       () => postDbQuery(key, args as DbQueryMap[typeof key]["args"]),
       {
@@ -237,14 +242,17 @@ const postgresHooks: DbHooks = {
       }
     }, [error, key]);
 
-    return data as DbQueryMap[typeof key]["result"] | undefined;
+    return { data: data as DbQueryMap[typeof key]["result"] | undefined, error, retry: () => { void mutate(); } };
   },
   useMutation: (key) => {
-    return useCallback(
-      async (args: DbMutationMap[typeof key]["args"]) =>
-        postDbMutation(key, args),
-      [key]
-    );
+    const { mutate } = useSWRConfig();
+    return useCallback(async (args: DbMutationMap[typeof key]["args"]) => {
+      const result = await postDbMutation(key, args);
+      if (key === "pdfFiles.upsert") {
+        void mutate((cacheKey) => Array.isArray(cacheKey) && cacheKey[0] === "postgres-query" && cacheKey[1] === "pdfFiles.getFileUrl");
+      }
+      return result;
+    }, [key, mutate]);
   },
 };
 
@@ -286,4 +294,9 @@ export function useDbMutation<K extends DbMutationKey>(
 ): (args: DbMutationMap[K]["args"]) => Promise<DbMutationMap[K]["result"]> {
   const db = useDbHooks();
   return db.useMutation(key);
+}
+
+/** Query state for recovery flows that need to distinguish failures from loading. */
+export function useDbQueryStatus<K extends DbQueryKey>(key: K, args: DbQueryMap[K]["args"] | "skip") {
+  return useDbHooks().useQueryStatus(key, args);
 }

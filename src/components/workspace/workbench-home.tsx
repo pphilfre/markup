@@ -1,5 +1,7 @@
 "use client";
-import { useMemo, useState } from "react";
+import { requestWorkspaceImport } from "@/lib/workspace-file-import";
+
+import { useMemo, useRef, useState } from "react";
 import {
   FileText,
   PenTool,
@@ -11,8 +13,11 @@ import {
   MoreHorizontal,
   Archive,
   Search,
+  X,
+  ChevronDown,
 } from "lucide-react";
 import { getTabWorkspaceId, useEditorStore, type NoteType } from "@/lib/store";
+import { getFolderPath, getWorkspaceFolders } from "@/lib/document-links";
 import {
   isTaskVisible,
   titleWithoutExtension,
@@ -27,11 +32,13 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 const TYPES: { type: NoteType; title: string; Icon: typeof FileText }[] = [
@@ -41,29 +48,14 @@ const TYPES: { type: NoteType; title: string; Icon: typeof FileText }[] = [
   { type: "kanban", title: "Task board", Icon: KanbanSquare },
   { type: "pdf", title: "PDF", Icon: FileType },
 ];
-function folderPath(
-  id: string,
-  folders: { id: string; name: string; parentId: string | null }[],
-) {
-  const names: string[] = [],
-    visited = new Set<string>();
-  let folder = folders.find((entry) => entry.id === id);
-  while (folder && !visited.has(folder.id)) {
-    visited.add(folder.id);
-    names.unshift(folder.name);
-    folder = folders.find((entry) => entry.id === folder?.parentId);
-  }
-  return names.join(" / ") || "Loose files";
-}
 function CaptureTypes() {
   const create = useEditorStore((s) => s.createProjectDocument);
   return (
-    <div className="home-capture">
+    <div className="home-capture" role="group" aria-label="Create a file">
       {TYPES.map(({ type, title, Icon }) => (
-        <button key={type} onClick={() => create(type)}>
-          <Icon size={18} />
-          <span>{title}</span>
-          <Plus size={13} />
+        <button key={type} onClick={() => type === "pdf" ? requestWorkspaceImport({ pdfOnly: true }) : create(type)} aria-label={type === "pdf" ? "Import PDF" : `New ${title.toLowerCase()}`}>
+          <Icon size={16} aria-hidden />
+          <span>{type === "pdf" ? "Import PDF" : title}</span>
         </button>
       ))}
     </div>
@@ -105,15 +97,13 @@ export function WorkbenchHome({
     .slice(0, 5);
   return (
     <div className="workspace-page workbench-home">
-      <div className="workbench-page-title">
-        <h1>Home</h1>
-      </div>
+      <h1 className="sr-only">Home</h1>
       <CaptureTypes />
       <div className="home-content-grid">
         <div>
           {pinned.length > 0 && (
             <section>
-              <h2>Favourites</h2>
+              <div className="workspace-section-heading"><h2>Favourites</h2></div>
               <DocumentRows documents={pinned} showProject />
             </section>
           )}
@@ -128,10 +118,10 @@ export function WorkbenchHome({
               </button>
             </div>
             {recent.length ? (
-              <DocumentRows documents={recent} showProject />
+              <DocumentRows documents={recent} showProject showLastOpened />
             ) : (
               <div className="home-empty">
-                <FileText size={24} />
+                <FileText size={18} aria-hidden />
                 <p>Files you open appear here.</p>
               </div>
             )}
@@ -140,14 +130,12 @@ export function WorkbenchHome({
         <div>
           <section>
             <div className="workspace-section-heading">
-              <h2>Projects</h2>
-              <button
-                className="workspace-icon-button"
-                aria-label="New project"
-                onClick={onCreateProject}
-              >
-                <Plus size={15} />
-              </button>
+              <h2>{archive ? "Archived projects" : "Projects"}</h2>
+              {!archive && (
+                <button className="workspace-text-button" onClick={onCreateProject}>
+                  <Plus size={15} aria-hidden /> New project
+                </button>
+              )}
             </div>
             <div className="home-projects">
               {projects.map((project) => (
@@ -172,10 +160,10 @@ export function WorkbenchHome({
               ))}
             </div>
             {!projects.length && (
-              <button className="home-add-project" onClick={onCreateProject}>
-                <Plus size={15} />
-                New project
-              </button>
+              <div className="home-empty">
+                <FolderOpen size={18} aria-hidden />
+                <p>{archive ? "No archived projects." : "Group related files and tasks in a project."}</p>
+              </div>
             )}
             <button
               className="workspace-text-button mt-4"
@@ -186,7 +174,7 @@ export function WorkbenchHome({
           </section>
           {due.length > 0 && (
             <section>
-              <h2>Due next</h2>
+              <div className="workspace-section-heading"><h2>Due next</h2></div>
               {due.map((task) => (
                 <TaskRow key={task.id} task={task} />
               ))}
@@ -299,7 +287,7 @@ export function ProjectOverviewV2() {
         </button>
       )}
       <CaptureTypes />
-      <div className="project-board-shortcuts">
+      {boards.length > 0 && <div className="project-board-shortcuts">
         {boards.map((board) => (
           <button
             key={board.id}
@@ -309,17 +297,7 @@ export function ProjectOverviewV2() {
             {titleWithoutExtension(board.title)}
           </button>
         ))}
-        {boards.length === 0 && (
-          <button
-            onClick={() =>
-              useEditorStore.getState().createProjectDocument("kanban")
-            }
-          >
-            <Plus size={15} />
-            Create task board
-          </button>
-        )}
-      </div>
+      </div>}
       {attention.length > 0 && (
         <section>
           <h2>Needs attention</h2>
@@ -332,7 +310,9 @@ export function ProjectOverviewV2() {
         <section>
           <div className="workspace-section-heading">
             <h2>Files</h2>
-            <CreateMenu />
+            <button className="workspace-text-button" onClick={() => navigate("files", project.id)}>
+              View files
+            </button>
           </div>
           {recent.length ? (
             <DocumentRows documents={recent} />
@@ -381,7 +361,7 @@ export function ProjectOverviewV2() {
               />
             ))}
           </div>
-          <Button onClick={() => setSettings(false)}>Done</Button>
+          <DialogFooter><Button onClick={() => setSettings(false)}>Done</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
@@ -394,19 +374,30 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
     folders = useEditorStore((s) => s.folders),
     workspaceId = useEditorStore((s) => s.activeProfileId);
   const requestedFolderId = useEditorStore((s) => s.navigation.folderId);
-  const folderId = inbox ? undefined : folders.find((folder) => folder.id === requestedFolderId)?.id;
+  const projectId = useEditorStore((s) => s.navigation.projectId);
+  const navigate = useEditorStore((s) => s.navigate);
+  const workspaceFolders = useMemo(
+    () => getWorkspaceFolders(folders, data.projects, workspaceId),
+    [folders, data.projects, workspaceId],
+  );
+  const folderId = !inbox && workspaceFolders.some((folder) => folder.id === requestedFolderId) ? requestedFolderId : undefined;
   const [query, setQuery] = useState(""),
     [selection, setSelection] = useState({ folderId, workspaceId, ids: [] as string[] }),
     [type, setType] = useState("all"),
-    [newFolder, setNewFolder] = useState("");
+    [newFolder, setNewFolder] = useState<string | null>(null),
+    [feedback, setFeedback] = useState<{ text: string; folderId?: string } | null>(null);
   const selectionMatches = selection.folderId === folderId && selection.workspaceId === workspaceId;
   if (!selectionMatches) setSelection({ folderId, workspaceId, ids: [] });
-  const selected = selectionMatches ? selection.ids : [];
+  const selected = new Set(selectionMatches ? selection.ids : []);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLButtonElement>(null);
+  const moveTrigger = useRef<HTMLButtonElement>(null);
+  const createFolderAfterMenu = useRef(false);
   const setSelected = (ids: string[]) => setSelection({ folderId, workspaceId, ids });
   const search = query.trim().toLowerCase();
-  const folderOptions = useMemo(() => folders.map((folder) => ({
-    ...folder, path: folderPath(folder.id, folders),
-  })).sort((a, b) => a.path.localeCompare(b.path)), [folders]);
+  const folderOptions = useMemo(() => workspaceFolders.map((folder) => ({
+    ...folder, path: getFolderPath(folder.id, workspaceFolders),
+  })).sort((a, b) => a.path.localeCompare(b.path)), [workspaceFolders]);
   const docs = useMemo(() => {
     const projectFolderIds = new Set(Object.values(data.projects).map((project) => project.folderId));
     const inboxFolders = new Set(folders.filter((folder) =>
@@ -415,12 +406,13 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
     return tabs.filter((tab) =>
       getTabWorkspaceId(tab) === workspaceId &&
       (!folderId || tab.folderId === folderId) &&
+      (!projectId || data.documents[tab.id]?.projectId === projectId) &&
       (!inbox || (!data.documents[tab.id]?.projectId &&
         (!tab.folderId || inboxFolders.has(tab.folderId)))) &&
       (type === "all" || tab.noteType === type) &&
       `${tab.title} ${tab.tags.join(" ")}`.toLowerCase().includes(search),
     );
-  }, [tabs, workspaceId, inbox, data.documents, data.projects, folders, type, search, folderId]);
+  }, [tabs, workspaceId, inbox, data.documents, data.projects, folders, type, search, folderId, projectId]);
   const groups = useMemo(() => {
     const map = new Map<string, typeof docs>();
     for (const tab of docs) {
@@ -430,32 +422,72 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
       else map.set(key, [tab]);
     }
     return [...map].sort(([a], [b]) =>
-      folderPath(a, folders).localeCompare(folderPath(b, folders)),
+      (getFolderPath(a, folders) || "Loose files").localeCompare(getFolderPath(b, folders) || "Loose files"),
     );
   }, [docs, folders]);
-  const selectedIds = docs.filter((tab) => selected.includes(tab.id)).map((tab) => tab.id);
+  const selectedFiles = docs.filter((tab) => selected.has(tab.id));
+  const selectedIds = selectedFiles.map((tab) => tab.id);
   const allSelected = docs.length > 0 && selectedIds.length === docs.length;
-  const hasFilters = Boolean(folderId || search || type !== "all");
-  const move = (folderId: string) => {
-    for (const id of selectedIds)
-      useEditorStore.getState().moveTabToFolder(id, folderId);
+  const hasFilters = Boolean(search || type !== "all");
+  const projects = Object.values(data.projects).filter((project) => project.workspaceId === workspaceId && !project.archivedAt);
+  const fileCount = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
+  const focusFileTools = () => requestAnimationFrame(() => {
+    const button = selectAllRef.current;
+    if (moveTrigger.current) moveTrigger.current.focus();
+    else if (button && !button.disabled) button.focus();
+    else filterRef.current?.focus();
+  });
+  const move = (targetId: string, path: string) => {
+    const moving = selectedFiles.filter((tab) => tab.folderId !== targetId);
+    if (!moving.length) return;
+    for (const tab of moving) useEditorStore.getState().moveTabToFolder(tab.id, targetId);
+    setFeedback({ text: `Moved ${fileCount(moving.length)} to ${path}.`, folderId: targetId });
+    setSelected([]);
+  };
+  const assign = (projectId: string) => {
+    const project = data.projects[projectId];
+    if (!project) return;
+    for (const id of selectedIds) useEditorStore.getState().assignDocument(id, projectId);
+    setFeedback({ text: `Assigned ${fileCount(selectedIds.length)} to ${project.name}.` });
+    setSelected([]);
+  };
+  const clearFilters = () => {
+    setQuery("");
+    setType("all");
     setSelected([]);
   };
   return (
-    <div className="workspace-page">
+    <div className="workspace-page workspace-library">
       <div className="workbench-page-title">
         <h1>{inbox ? "Inbox" : "Files"}</h1>
-        <CreateMenu />
+        <div className="workspace-library-actions"><Button size="sm" variant="outline" onClick={() => requestWorkspaceImport({ folderId })}>Import files</Button><CreateMenu /></div>
       </div>
-      <div className="document-library-tools">
+      <div className="document-library-tools workspace-file-filters">
+        <div className="workspace-search-field">
+          <Search size={15} aria-hidden />
+          <input
+            ref={filterRef}
+            placeholder="Filter by name or tag"
+            aria-label="Filter files"
+            value={query}
+            onChange={(event) => { setQuery(event.target.value); setSelected([]); setFeedback(null); }}
+          />
+          {query && <button type="button" aria-label="Clear file search" onClick={() => {
+            setQuery("");
+            setSelected([]);
+            setFeedback(null);
+            filterRef.current?.focus();
+          }}><X size={14} aria-hidden /></button>}
+        </div>
         {!inbox && (
           <select
             className="workspace-select"
             aria-label="Filter by folder"
             value={folderId ?? ""}
             onChange={(event) => {
-              useEditorStore.getState().navigate("files", null, event.target.value || undefined);
+              navigate("files", null, event.target.value || undefined);
               setSelected([]);
+              setFeedback(null);
             }}
           >
             <option value="">All folders</option>
@@ -466,20 +498,11 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
             ))}
           </select>
         )}
-        <label className="workspace-search-field">
-          <Search size={15} />
-          <input
-            placeholder="Filter by name or tag"
-            aria-label="Filter files"
-            value={query}
-            onChange={(event) => { setQuery(event.target.value); setSelected([]); }}
-          />
-        </label>
         <select
           className="workspace-select"
           aria-label="File type"
           value={type}
-          onChange={(event) => { setType(event.target.value); setSelected([]); }}
+          onChange={(event) => { setType(event.target.value); setSelected([]); setFeedback(null); }}
         >
           <option value="all">All types</option>
           {TYPES.map((entry) => (
@@ -489,11 +512,10 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
           ))}
         </select>
         <button
+          ref={selectAllRef}
           className="workspace-text-button"
           disabled={!docs.length}
-          onClick={() =>
-            setSelected(allSelected ? [] : docs.map((tab) => tab.id))
-          }
+          onClick={() => { setSelected(allSelected ? [] : docs.map((tab) => tab.id)); setFeedback(null); }}
         >
           {allSelected ? "Clear selection" : "Select all"}
         </button>
@@ -501,105 +523,91 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
       {selectedIds.length > 0 && (
         <div className="file-bulk-actions">
           <strong aria-live="polite">{selectedIds.length} selected</strong>
-          {!allSelected && <button onClick={() => setSelected([])}>Clear selection</button>}
-          <select
-            aria-label="Move selected files to folder"
-            value=""
-            onChange={(event) => {
-              if (event.target.value) move(event.target.value);
-            }}
-          >
-            <option value="">Move to folder…</option>
-            {folderOptions.map((folder) => (
-              <option key={folder.id} value={folder.id}>
-                {folder.path}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="New folder name"
-            placeholder="New folder name"
-            value={newFolder}
-            onChange={(event) => setNewFolder(event.target.value)}
-          />
-          <button
-            disabled={!newFolder.trim()}
-            onClick={() => {
-              const name = newFolder.trim();
-              if (!name) return;
-              const folder =
-                folders.find(
-                  (folder) => folder.name === name && !folder.parentId,
-                )?.id ?? useEditorStore.getState().createFolder(name);
-              move(folder);
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={moveTrigger} variant="outline" size="sm">Move to folder<ChevronDown size={13} aria-hidden /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="library-destination-menu" onCloseAutoFocus={(event) => {
+              if (!createFolderAfterMenu.current) return;
+              createFolderAfterMenu.current = false;
+              event.preventDefault();
               setNewFolder("");
-            }}
-          >
-            Move to new folder
-          </button>
-          <select
-            aria-label="Assign selected files to a project"
-            value=""
-            onChange={(event) => {
-              if (!event.target.value) return;
-              for (const id of selectedIds)
-                useEditorStore
-                  .getState()
-                  .assignDocument(id, event.target.value);
-              setSelected([]);
-            }}
-          >
-            <option value="">Assign to project…</option>
-            {Object.values(data.projects)
-              .filter(
-                (project) =>
-                  project.workspaceId === workspaceId && !project.archivedAt,
-              )
-              .map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
+            }}>
+              <DropdownMenuItem onSelect={() => { createFolderAfterMenu.current = true; }}><Plus size={15} aria-hidden />New folder…</DropdownMenuItem>
+              {folderOptions.length > 0 && <DropdownMenuSeparator />}
+              {folderOptions.map((folder) => (
+                <DropdownMenuItem key={folder.id} disabled={selectedFiles.every((tab) => tab.folderId === folder.id)}
+                  onSelect={() => { move(folder.id, folder.path); focusFileTools(); }}>
+                  <span className="min-w-0 truncate" title={folder.path}>{folder.path}</span>
+                </DropdownMenuItem>
               ))}
-          </select>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {projects.length > 0 && <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm">Assign to project<ChevronDown size={13} aria-hidden /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="library-destination-menu">
+              {projects.map((project) => (
+                <DropdownMenuItem key={project.id} onSelect={() => { assign(project.id); focusFileTools(); }}>
+                  <span className="min-w-0 truncate">{project.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>}
+          {!allSelected && <button className="workspace-text-button" onClick={() => { setSelected([]); selectAllRef.current?.focus(); }}>Clear selection</button>}
         </div>
       )}
+      <Dialog open={newFolder !== null} onOpenChange={(open) => { if (!open) setNewFolder(null); }}>
+        <DialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          focusFileTools();
+        }}>
+          <DialogHeader>
+            <DialogTitle>Move to a new folder</DialogTitle>
+            <DialogDescription>Create a top-level folder for {fileCount(selectedIds.length)}.</DialogDescription>
+          </DialogHeader>
+          <form className="library-create-folder" onSubmit={(event) => {
+            event.preventDefault();
+            const name = newFolder?.trim();
+            if (!name || !selectedIds.length) return;
+            const folder = workspaceFolders.find((folder) => folder.name === name && !folder.parentId);
+            move(folder?.id ?? useEditorStore.getState().createFolder(name), name);
+            setNewFolder(null);
+          }}>
+            <label>Folder name<input className="workspace-select" value={newFolder ?? ""} onChange={(event) => setNewFolder(event.target.value)} /></label>
+            <div><Button type="button" variant="outline" onClick={() => setNewFolder(null)}>Cancel</Button>
+              <Button disabled={!newFolder?.trim() || !selectedIds.length}>Move files</Button></div>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <div className="file-operation-status">
+        <span role="status">{feedback?.text}</span>
+        {feedback?.folderId && <button className="workspace-text-button" onClick={() => {
+          clearFilters();
+          navigate("files", null, feedback.folderId);
+          setFeedback(null);
+        }}>View folder</button>}
+      </div>
       {groups.map(([folderId, items]) => (
         <section className="library-folder-group" key={folderId}>
           <h2>
             <FolderOpen size={16} />
-            {folderPath(folderId, folders)}
+            {getFolderPath(folderId, folders) || "Loose files"}
             <span>{items.length}</span>
           </h2>
-          {items.map((tab) => (
-            <div className="selectable-document" key={tab.id}>
-              <input
-                type="checkbox"
-                aria-label={`Select ${tab.title}`}
-                checked={selected.includes(tab.id)}
-                onChange={(event) =>
-                  setSelected(
-                    event.target.checked
-                      ? [...selected, tab.id]
-                      : selected.filter((id) => id !== tab.id),
-                  )
-                }
-              />
-              <DocumentRows documents={[tab]} showProject />
-            </div>
-          ))}
+          <DocumentRows documents={items} showProject selection={{ ids: selected, onChange: (id, checked) => {
+            setSelected(checked ? [...selected, id] : [...selected].filter((selectedId) => selectedId !== id));
+            setFeedback(null);
+          } }} />
         </section>
       ))}
       {!docs.length && (
         <div className="workspace-empty-inline">
           <FolderOpen size={24} aria-hidden />
-          <h3>{hasFilters ? "No matching files" : inbox ? "Inbox is clear" : "No files yet"}</h3>
+          <h3>{hasFilters ? "No matching files" : folderId ? "No files in this folder" : inbox ? "Inbox is clear" : "No files yet"}</h3>
           {hasFilters && (
-            <button className="workspace-text-button" onClick={() => {
-              setQuery("");
-              setType("all");
-              setSelected([]);
-              useEditorStore.getState().navigate(inbox ? "unfiled" : "files");
-            }}>Clear filters</button>
+            <button className="workspace-text-button" onClick={clearFilters}>Clear filters</button>
           )}
         </div>
       )}
@@ -609,6 +617,7 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
 
 export function TaskBoardsBar({ projectId }: { projectId: string | null }) {
   const tabs = useEditorStore((s) => s.tabs),
+    folders = useEditorStore((s) => s.folders),
     data = useEditorStore((s) => s.projectData),
     workspaceId = useEditorStore((s) => s.activeProfileId);
   const boards = tabs.filter(
@@ -617,25 +626,20 @@ export function TaskBoardsBar({ projectId }: { projectId: string | null }) {
       getTabWorkspaceId(tab) === workspaceId &&
       (!projectId || data.documents[tab.id]?.projectId === projectId),
   );
+  if (!boards.length) return null;
   return (
     <div className="project-board-shortcuts task-board-links">
-      {boards.map((board) => (
-        <button
-          key={board.id}
-          onClick={() => useEditorStore.getState().openTab(board.id)}
-        >
-          <KanbanSquare size={15} />
-          {titleWithoutExtension(board.title)}
-        </button>
-      ))}
-      <button
-        onClick={() =>
-          useEditorStore.getState().createProjectDocument("kanban")
-        }
-      >
-        <Plus size={15} />
-        New board
-      </button>
+      {boards.map((board) => {
+        const location = getFolderPath(board.folderId, folders);
+        const name = titleWithoutExtension(board.title);
+        return (
+          <button key={board.id} onClick={() => useEditorStore.getState().openTab(board.id)}
+            title={location || undefined} aria-label={location ? `${name} in ${location}` : undefined}>
+            <KanbanSquare size={15} aria-hidden />
+            {name}
+          </button>
+        );
+      })}
     </div>
   );
 }

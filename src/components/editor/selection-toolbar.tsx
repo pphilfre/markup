@@ -44,10 +44,11 @@ export function SelectionToolbar() {
         setPosition(coords && coords.bottom >= pane.top && coords.top <= pane.bottom
           ? getToolbarPosition(coords.left, coords.top, coords.bottom)
           : null);
-      } else if (inlineSelection && inlineTextarea && inlineSelection.from !== inlineSelection.to) {
+      } else if (inlineSelection && inlineTextarea && inlineTextarea === document.activeElement && inlineSelection.from !== inlineSelection.to) {
         const rect = inlineTextarea.getBoundingClientRect();
-        setPosition(rect.bottom > 0 && rect.top < window.innerHeight
-          ? getToolbarPosition(rect.right - 8, rect.top, rect.bottom)
+        const pane = inlineTextarea.closest(".markdown-live-scroll")?.getBoundingClientRect();
+        setPosition(pane && rect.bottom > pane.top && rect.top < pane.bottom
+          ? getToolbarPosition(rect.left + 108, Math.max(rect.top, pane.top), Math.min(rect.bottom, pane.bottom))
           : null);
       } else {
         setPosition(null);
@@ -58,7 +59,7 @@ export function SelectionToolbar() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
-    const editorEvents = ["mouseup", "keyup", "touchend", "focusout"];
+    const editorEvents = ["mouseup", "keyup", "touchend", "focusin", "focusout"];
     for (const event of editorEvents) element.addEventListener(event, schedule);
     window.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule);
@@ -79,19 +80,21 @@ export function SelectionToolbar() {
 
   return createPortal(
     <div
-      className="fixed z-40 flex w-[min(200px,calc(100dvw-16px))] items-center justify-center gap-1 rounded-full border border-border bg-background/95 px-2 py-1 text-xs text-foreground shadow-sm"
+      role="group"
+      aria-label="Selection actions"
+      className="app-popover-surface fixed z-40 flex w-[min(200px,calc(100dvw-16px))] items-center justify-center gap-1 p-1 text-xs"
       style={{ left: position.x, top: position.y, transform: position.above ? "translateY(-100%)" : undefined }}
     >
         <button
           type="button"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => document.dispatchEvent(new CustomEvent(OPEN_LINK_PICKER_EVENT))}
-          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
         >
           <Link2 className="h-3 w-3" />
           Link file
         </button>
-        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => useEditorStore.getState().createTaskFromSelection()} className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"><CheckCheck className="h-3 w-3" />Create task</button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => useEditorStore.getState().createTaskFromSelection()} className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"><CheckCheck className="h-3 w-3" />Create task</button>
     </div>,
     document.body,
   );

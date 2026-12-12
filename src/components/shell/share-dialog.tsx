@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -181,29 +182,21 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
     []
   );
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || tab?.noteType === "pdf") {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Share2 className="h-5 w-5" />
-              Share Note
-            </DialogTitle>
+            <DialogTitle>Share</DialogTitle>
+            <DialogDescription>{tab?.noteType === "pdf"
+              ? "Use Export PDF in the PDF toolbar to share the annotated file."
+              : "Sign in to create a share link and choose who can open it."}</DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col items-center gap-3 py-6 text-center">
-            <Lock className="h-8 w-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              Sign in to share notes with others
-            </p>
-            <Button
-              onClick={() => {
-                signIn(() => window.location.reload());
-              }}
-            >
-              Sign In
-            </Button>
-          </div>
+          <DialogFooter>
+            {tab?.noteType === "pdf" ? <Button variant="ghost" onClick={() => onOpenChange(false)}>Done</Button> : (
+              <Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button>
+            )}
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     );
@@ -211,50 +204,22 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
 
   if (!tab) return null;
 
-  if (tab.noteType === "pdf") {
-    return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Share2 className="h-5 w-5" />
-              Share Note
-            </DialogTitle>
-            <DialogDescription>
-              PDF sharing is not supported in this dialog yet.
-            </DialogDescription>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Use Export PDF from the PDF editor toolbar to distribute your annotated file.
-          </p>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
   const isAlreadyShared = !!existingShare;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="workflow-dialog">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Share2 className="h-5 w-5" />
-            {isAlreadyShared ? "Manage Sharing" : "Share Note"}
-          </DialogTitle>
-          <DialogDescription>
-            {isAlreadyShared
-              ? `"${tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "")}" is currently shared`
-              : `Share "${tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "")}" with others`}
-          </DialogDescription>
+          <DialogTitle>Share</DialogTitle>
+          <DialogDescription className="truncate" title={tab.title}>{tab.title}</DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[60vh] overflow-y-auto space-y-4 py-2">
+        <div className="workflow-dialog-body popup-form">
           {/* Share link (shown when already shared) */}
           {isAlreadyShared && shareUrl && (
-            <div className="space-y-2">
-              <Label className="text-xs font-medium text-muted-foreground">
-                Share Link
+            <div className="popup-field">
+              <Label>
+                Share link
               </Label>
               <div className="flex items-center gap-2">
                 <div className="flex flex-1 items-center gap-2 rounded-md border border-border bg-muted/50 px-3 py-2 text-sm overflow-hidden">
@@ -265,6 +230,7 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
                   variant="outline"
                   size="icon"
                   onClick={handleCopyLink}
+                  aria-label={copied ? "Link copied" : "Copy link"}
                   className="h-9 w-9 shrink-0"
                 >
                   {copied ? (
@@ -278,22 +244,22 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
           )}
 
           {/* Note Type */}
-          <div className="space-y-2">
-            <Label className="text-xs font-medium text-muted-foreground">
-              Share As
+          <div className="popup-field">
+            <Label htmlFor="share-format">
+              Display as
             </Label>
             <Select
               value={noteType}
               onValueChange={(v: string) => setNoteType(v as "markdown" | "whiteboard" | "mindmap")}
             >
-              <SelectTrigger>
+              <SelectTrigger id="share-format">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="markdown">
                   <div className="flex items-center gap-2">
                     <FileText className="h-3.5 w-3.5" />
-                    Markdown Note
+                    Markdown note
                   </div>
                 </SelectItem>
                 <SelectItem value="whiteboard">
@@ -305,7 +271,7 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
                 <SelectItem value="mindmap">
                   <div className="flex items-center gap-2">
                     <GitBranch className="h-3.5 w-3.5" />
-                    Mindmap
+                    Mind map
                   </div>
                 </SelectItem>
               </SelectContent>
@@ -313,28 +279,28 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
           </div>
 
           {/* Visibility */}
-          <div className="space-y-2">
-            <Label className="text-xs font-medium text-muted-foreground">
+          <div className="popup-field">
+            <Label htmlFor="share-visibility">
               Visibility
             </Label>
             <Select
               value={visibility}
               onValueChange={(v: string) => setVisibility(v as "public" | "private")}
             >
-              <SelectTrigger>
+              <SelectTrigger id="share-visibility">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="public">
                   <div className="flex items-center gap-2">
                     <Globe className="h-3.5 w-3.5" />
-                    Public — anyone with the link
+                    Anyone with the link
                   </div>
                 </SelectItem>
                 <SelectItem value="private">
                   <div className="flex items-center gap-2">
                     <Lock className="h-3.5 w-3.5" />
-                    Private — only invited users
+                    Invited people
                   </div>
                 </SelectItem>
               </SelectContent>
@@ -342,15 +308,15 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
           </div>
 
           {/* Permission */}
-          <div className="space-y-2">
-            <Label className="text-xs font-medium text-muted-foreground">
+          <div className="popup-field">
+            <Label htmlFor="share-permission">
               Permission
             </Label>
             <Select
               value={permission}
               onValueChange={(v: string) => setPermission(v as "read" | "edit")}
             >
-              <SelectTrigger>
+              <SelectTrigger id="share-permission">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -372,14 +338,16 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
 
           {/* Invited users (for private visibility) */}
           {visibility === "private" && (
-            <div className="space-y-2">
+            <div className="popup-field">
               <Label className="text-xs font-medium text-muted-foreground">
                 <UserPlus className="mr-1 inline h-3.5 w-3.5" />
-                Invite Users
+                Invite by email
               </Label>
               <div className="flex items-center gap-2">
                 <Input
-                  placeholder="email@example.com"
+                  aria-label="Email address"
+                  type="email"
+                  placeholder="name@example.com"
                   value={allowedEmail}
                   onChange={(e) => setAllowedEmail(e.target.value)}
                   onKeyDown={(e) => {
@@ -404,11 +372,12 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
                   {allowedUsers.map((email) => (
                     <span
                       key={email}
-                      className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs"
+                      className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs wrap-anywhere"
                     >
                       {email}
                       <button
                         onClick={() => handleRemoveUser(email)}
+                        aria-label={"Remove " + email}
                         className="ml-0.5 rounded-full p-0.5 hover:bg-background"
                       >
                         <X className="h-3 w-3" />
@@ -419,15 +388,9 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
               )}
             </div>
           )}
+          {shareError && <p role="alert" className="popup-error">{shareError}</p>}
         </div>
-
-        {/* Error */}
-        {shareError && (
-          <p className="text-xs text-destructive">{shareError}</p>
-        )}
-
-        {/* Actions */}
-        <div className="flex items-center gap-2 pt-2">
+        <DialogFooter>
           {isAlreadyShared ? (
             <>
               <Button
@@ -446,7 +409,7 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
                 className="gap-1.5"
               >
                 <Check className="h-3.5 w-3.5" />
-                Save Changes
+                Save changes
               </Button>
             </>
           ) : (
@@ -470,7 +433,7 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
               </Button>
             </>
           )}
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

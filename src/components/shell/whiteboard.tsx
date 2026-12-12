@@ -1,6 +1,7 @@
 "use client";
 import { useFramePointer } from "@/lib/use-frame-pointer";
 import { boundsOverlap, canvasPointer } from "@/lib/canvas-selection";
+import { readCanvasContent, useCanvasContentSave } from "@/lib/use-canvas-content";
 import { useCanvasSelection } from "@/lib/use-canvas-selection";
 
 import {
@@ -38,13 +39,13 @@ import {
   ArrowDown,
   Link2,
 } from "lucide-react";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useEditorStore } from "@/lib/store";
 
 const OPEN_LINK_PICKER_EVENT = "open-link-picker";
 
@@ -650,11 +651,13 @@ function WhiteboardSettingsPanel({
   ];
 
   return (
-    <div className="absolute right-2 top-14 z-20 w-56 rounded-md border border-border bg-popover p-3 shadow-lg space-y-3 animate-in fade-in slide-in-from-top-2 duration-150">
+    <div role="region" aria-label="Whiteboard settings"
+      className="app-popover-surface canvas-settings-popup absolute right-2 top-14 w-56 space-y-3 p-3">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold">Canvas Settings</span>
         <button
           onClick={onClose}
+          aria-label="Close canvas settings"
           className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted"
         >
           ✕
@@ -670,6 +673,8 @@ function WhiteboardSettingsPanel({
           {colorPresets.map((c) => (
             <button
               key={`stroke-${c}`}
+              aria-label={`Stroke color ${c}`}
+              aria-pressed={strokeColor === c}
               onClick={() => onStrokeColorChange(c)}
               className={cn(
                 "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
@@ -686,6 +691,7 @@ function WhiteboardSettingsPanel({
           >
             <input
               type="color"
+              aria-label="Custom stroke color"
               value={strokeColor === "transparent" ? "#e2e8f0" : strokeColor}
               onChange={(e) => onStrokeColorChange(e.target.value)}
               className="absolute inset-0 cursor-pointer opacity-0"
@@ -700,6 +706,8 @@ function WhiteboardSettingsPanel({
         <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => onFillColorChange("transparent")}
+            aria-label="Transparent fill"
+            aria-pressed={fillColor === "transparent"}
             className={cn(
               "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110 bg-transparent",
               fillColor === "transparent"
@@ -715,6 +723,8 @@ function WhiteboardSettingsPanel({
           {colorPresets.map((c) => (
             <button
               key={`fill-${c}`}
+              aria-label={`Fill color ${c}`}
+              aria-pressed={fillColor === c}
               onClick={() => onFillColorChange(c)}
               className={cn(
                 "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
@@ -736,6 +746,7 @@ function WhiteboardSettingsPanel({
         <div className="flex items-center gap-2">
           <input
             type="range"
+            aria-label="Stroke width"
             min={1}
             max={12}
             step={1}
@@ -770,6 +781,8 @@ function WhiteboardSettingsPanel({
                     : opt.value,
               }}
               title={opt.label}
+              aria-label={`${opt.label} background`}
+              aria-pressed={settings.backgroundColor === opt.value}
             />
           ))}
         </div>
@@ -780,6 +793,9 @@ function WhiteboardSettingsPanel({
         <span className="text-[11px] text-muted-foreground">Show Grid</span>
         <button
           onClick={() => onChange({ showGrid: !settings.showGrid })}
+          role="switch"
+          aria-label="Show grid"
+          aria-checked={settings.showGrid}
           className={cn(
             "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
             settings.showGrid ? "bg-primary" : "bg-muted",
@@ -799,6 +815,9 @@ function WhiteboardSettingsPanel({
         <span className="text-[11px] text-muted-foreground">Snap to Grid</span>
         <button
           onClick={() => onChange({ snapToGrid: !settings.snapToGrid })}
+          role="switch"
+          aria-label="Snap to grid"
+          aria-checked={settings.snapToGrid}
           className={cn(
             "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
             settings.snapToGrid ? "bg-primary" : "bg-muted",
@@ -818,134 +837,17 @@ function WhiteboardSettingsPanel({
 
 // ── Context Menu ──────────────────────────────────────────────────────────
 
-function WhiteboardContextMenuItem({
-  onClick,
-  onClose,
-  children,
-  disabled,
-}: {
-  onClick: () => void;
-  onClose: () => void;
-  children: React.ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-        onClose();
-      }}
-      disabled={disabled}
-      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-foreground hover:bg-muted disabled:opacity-30 disabled:pointer-events-none transition-colors"
-    >
-      {children}
-    </button>
-  );
-}
-
-function WhiteboardContextMenu({
-  position,
-  onClose,
-  hasSelection,
-  onDuplicate,
-  onDelete,
-  onBringToFront,
-  onSendToBack,
-  onSelectAll,
-  onPaste,
-  clipboardHasItems,
-  onCopy,
-}: {
-  position: Point;
-  onClose: () => void;
-  hasSelection: boolean;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  onBringToFront: () => void;
-  onSendToBack: () => void;
-  onSelectAll: () => void;
-  onPaste: () => void;
-  clipboardHasItems: boolean;
-  onCopy: () => void;
-}) {
-  useEffect(() => {
-    const close = () => onClose();
-    window.addEventListener("pointerdown", close);
-    return () => window.removeEventListener("pointerdown", close);
-  }, [onClose]);
-
-  return (
-    <div
-      className="absolute z-50 w-48 rounded-lg border border-border bg-popover p-1 shadow-xl animate-in fade-in zoom-in-95 duration-100"
-      style={{ left: position.x, top: position.y }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <WhiteboardContextMenuItem
-        onClick={onCopy}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <Copy className="h-3.5 w-3.5" /> Copy
-      </WhiteboardContextMenuItem>
-      <WhiteboardContextMenuItem
-        onClick={onPaste}
-        onClose={onClose}
-        disabled={!clipboardHasItems}
-      >
-        <Clipboard className="h-3.5 w-3.5" /> Paste
-      </WhiteboardContextMenuItem>
-      <WhiteboardContextMenuItem
-        onClick={onDuplicate}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <Layers className="h-3.5 w-3.5" /> Duplicate
-      </WhiteboardContextMenuItem>
-      <div className="my-1 h-px bg-border" />
-      <WhiteboardContextMenuItem
-        onClick={onBringToFront}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <ArrowUp className="h-3.5 w-3.5" /> Bring to Front
-      </WhiteboardContextMenuItem>
-      <WhiteboardContextMenuItem
-        onClick={onSendToBack}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <ArrowDown className="h-3.5 w-3.5" /> Send to Back
-      </WhiteboardContextMenuItem>
-      <div className="my-1 h-px bg-border" />
-      <WhiteboardContextMenuItem onClick={onSelectAll} onClose={onClose}>
-        <MousePointer2 className="h-3.5 w-3.5" /> Select All
-      </WhiteboardContextMenuItem>
-      <WhiteboardContextMenuItem
-        onClick={onDelete}
-        onClose={onClose}
-        disabled={!hasSelection}
-      >
-        <Trash2 className="h-3.5 w-3.5 text-destructive" />{" "}
-        <span className="text-destructive">Delete</span>
-      </WhiteboardContextMenuItem>
-    </div>
-  );
-}
-
-// ── Whiteboard Component ──────────────────────────────────────────────────
-
-export function WhiteboardView() {
+export function WhiteboardView({ tabId }: { tabId: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
 
   // Tab-based persistence
-  const activeTabId = useEditorStore((s) => s.activeTabId);
-  const activeTab = useEditorStore((s) =>
-    s.tabs.find((t) => t.id === s.activeTabId),
-  );
-  const updateContent = useEditorStore((s) => s.updateContent);
+  const [initialContent] = useState(() => readCanvasContent<{
+    elements: WhiteboardElement[];
+    canvasSettings: Partial<CanvasSettings>;
+    linkedTabIds: string[];
+  }>(tabId));
 
   // Canvas transform state
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
@@ -955,46 +857,20 @@ export function WhiteboardView() {
 
   // Tool state
   const [activeTool, setActiveTool] = useState<Tool>("select");
-  const [elements, setElements] = useState<WhiteboardElement[]>([]);
+  const [elements, setElements] = useState<WhiteboardElement[]>(
+    () => Array.isArray(initialContent.elements) ? initialContent.elements : [],
+  );
   const [undoStack, setUndoStack] = useState<WhiteboardElement[][]>([]);
   const [redoStack, setRedoStack] = useState<WhiteboardElement[][]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [canvasSettings, setCanvasSettings] =
-    useState<CanvasSettings>(DEFAULT_SETTINGS);
-  const [linkedTabIds, setLinkedTabIds] = useState<string[]>([]);
-
-  // ── Tab-based persistence ──────────────────────────────────────────────
-  const hydratedRef = useRef(false);
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Hydrate from tab content on mount
-  useEffect(() => {
-    if (hydratedRef.current) return;
-    if (!activeTab) return;
-    hydratedRef.current = true;
-    try {
-      const data = JSON.parse(activeTab.content);
-      const nextElements =
-        data.elements &&
-        Array.isArray(data.elements) &&
-        data.elements.length > 0
-          ? (data.elements as WhiteboardElement[])
-          : null;
-      const nextCanvasSettings =
-        data.canvasSettings && typeof data.canvasSettings === "object"
-          ? (data.canvasSettings as Partial<CanvasSettings>)
-          : null;
-      queueMicrotask(() => {
-        if (nextElements) setElements(nextElements);
-        if (nextCanvasSettings)
-          setCanvasSettings((prev) => ({ ...prev, ...nextCanvasSettings }));
-        if (Array.isArray(data.linkedTabIds))
-          setLinkedTabIds(data.linkedTabIds);
-      });
-    } catch {
-      /* ignore parse errors - might be empty/new */
-    }
-  }, [activeTab]);
+  const [canvasSettings, setCanvasSettings] = useState<CanvasSettings>(
+    () => initialContent.canvasSettings && typeof initialContent.canvasSettings === "object"
+      ? { ...DEFAULT_SETTINGS, ...initialContent.canvasSettings }
+      : DEFAULT_SETTINGS,
+  );
+  const [linkedTabIds, setLinkedTabIds] = useState<string[]>(
+    () => Array.isArray(initialContent.linkedTabIds) ? initialContent.linkedTabIds : [],
+  );
 
   // Detect dark mode
   const [isDark, setIsDark] = useState(true);
@@ -1050,7 +926,6 @@ export function WhiteboardView() {
   const [containerOffset, setContainerOffset] = useState<Point>({ x: 0, y: 0 });
 
   // Context menu
-  const [contextMenu, setContextMenu] = useState<Point | null>(null);
   const [clipboard, setClipboard] = useState<WhiteboardElement[]>([]);
   const hasSelection = elements.some((el) => el.selected);
 
@@ -1069,19 +944,11 @@ export function WhiteboardView() {
     };
   }, [textInput?.visible]);
 
-  // ── Debounced save to tab content ──────────────────────────────────────
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    if (!activeTabId) return;
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    saveTimeoutRef.current = setTimeout(() => {
-      const data = JSON.stringify({ elements, canvasSettings, linkedTabIds });
-      updateContent(activeTabId, data);
-    }, 800);
-    return () => {
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    };
-  }, [elements, canvasSettings, linkedTabIds, activeTabId, updateContent]);
+  const serialize = useCallback(
+    () => JSON.stringify({ elements, canvasSettings, linkedTabIds }),
+    [elements, canvasSettings, linkedTabIds],
+  );
+  useCanvasContentSave(tabId, serialize);
 
   // ── Undo/Redo ─────────────────────────────────────────────────────────
 
@@ -1356,8 +1223,6 @@ export function WhiteboardView() {
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => {
       if (!e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
-      // Close context menu on any click
-      setContextMenu(null);
 
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -1520,6 +1385,9 @@ export function WhiteboardView() {
       if (!cur) return;
 
       if (gestureTool.current === "select") {
+        const anchor = elements.find((element) => element.id === cur.id && element.selected);
+        if (!anchor) { currentElementRef.current = null; drawingRef.current = false; return; }
+        if (snap(cp.x - dragOffsetRef.current.x) === anchor.x && snap(cp.y - dragOffsetRef.current.y) === anchor.y) return;
         if (!groupMoved.current) {
           if (Math.hypot(cp.x - dragOffsetRef.current.x - cur.x, cp.y - dragOffsetRef.current.y - cur.y) * zoom <= 3) return;
           groupMoved.current = true;
@@ -1581,10 +1449,11 @@ export function WhiteboardView() {
         }),
       );
     },
-    [moveSelection, pan, pushUndo, zoom, snap],
+    [elements, moveSelection, pan, pushUndo, zoom, snap],
   );
 
   const framePointer = useFramePointer(handlePointerMove, activeTool === "pen");
+  const gesturePointer = useRef<number | null>(null);
 
   const handlePointerUp = useCallback((event: ReactPointerEvent<HTMLCanvasElement>, cancelled = false) => {
     if (isPanningRef.current) {
@@ -1628,21 +1497,6 @@ export function WhiteboardView() {
     currentElementRef.current = null;
     gestureTool.current = null;
   }, [finishSelection, pan, zoom]);
-
-  // ── Context menu handler ──────────────────────────────────────────────
-
-  const handleContextMenu = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      e.preventDefault();
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setContextMenu({
-        x: Math.min(e.clientX - rect.left, rect.width - 200),
-        y: Math.min(e.clientY - rect.top, rect.height - 280),
-      });
-    },
-    [],
-  );
 
   // ── Text input commit ─────────────────────────────────────────────────
 
@@ -1833,25 +1687,46 @@ export function WhiteboardView() {
       className="markup-canvas relative flex-1 overflow-hidden bg-background"
     >
       {/* Canvas */}
-      <canvas
-        ref={canvasRef}
-        aria-label="Whiteboard canvas"
-        className={cn("absolute inset-0", cursorClass)}
-        onPointerDown={handlePointerDown}
-        onPointerMove={(event) => { if (event.isPrimary) framePointer.push(event); }}
-        onPointerUp={(event) => {
-          if (!event.isPrimary) return;
-          framePointer.flush();
-          handlePointerUp(event);
-        }}
-        onPointerCancel={(event) => {
-          if (!event.isPrimary) return;
-          framePointer.flush();
-          handlePointerUp(event, true);
-        }}
-        onContextMenu={handleContextMenu}
-        style={{ touchAction: "none" }}
-      />
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <canvas
+            ref={canvasRef}
+            tabIndex={0}
+            aria-label="Whiteboard canvas"
+            className={cn("absolute inset-0", cursorClass)}
+            onPointerDown={(event) => {
+              if (gesturePointer.current !== null || !event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
+              gesturePointer.current = event.pointerId;
+              handlePointerDown(event);
+            }}
+            onPointerMove={(event) => { if (gesturePointer.current === event.pointerId || (gesturePointer.current === null && event.isPrimary)) framePointer.push(event); }}
+            onPointerUp={(event) => {
+              if (gesturePointer.current !== event.pointerId) return;
+              framePointer.flush();
+              gesturePointer.current = null;
+              handlePointerUp(event);
+            }}
+            onPointerCancel={(event) => {
+              if (gesturePointer.current !== event.pointerId) return;
+              framePointer.flush();
+              gesturePointer.current = null;
+              handlePointerUp(event, true);
+            }}
+            style={{ touchAction: "none" }}
+          />
+        </ContextMenuTrigger>
+        <ContextMenuContent aria-label="Whiteboard actions">
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleCopy}><Copy /> Copy</ContextMenuItem>
+          <ContextMenuItem disabled={!clipboard.length} onSelect={handlePaste}><Clipboard /> Paste</ContextMenuItem>
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleDuplicate}><Layers /> Duplicate</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleBringToFront}><ArrowUp /> Bring to front</ContextMenuItem>
+          <ContextMenuItem disabled={!hasSelection} onSelect={handleSendToBack}><ArrowDown /> Send to back</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={handleSelectAll}><MousePointer2 /> Select all</ContextMenuItem>
+          <ContextMenuItem disabled={!hasSelection} variant="destructive" onSelect={handleDelete}><Trash2 /> Delete</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       {rectangle && <div className="canvas-selection-rectangle" style={rectangle} aria-hidden />}
 
       {/* Text input overlay */}
@@ -1875,23 +1750,6 @@ export function WhiteboardView() {
             minWidth: 100,
           }}
           placeholder="Type text…"
-        />
-      )}
-
-      {/* Context menu */}
-      {contextMenu && (
-        <WhiteboardContextMenu
-          position={contextMenu}
-          onClose={() => setContextMenu(null)}
-          hasSelection={hasSelection}
-          onDuplicate={handleDuplicate}
-          onDelete={handleDelete}
-          onBringToFront={handleBringToFront}
-          onSendToBack={handleSendToBack}
-          onSelectAll={handleSelectAll}
-          onPaste={handlePaste}
-          clipboardHasItems={clipboard.length > 0}
-          onCopy={handleCopy}
         />
       )}
 

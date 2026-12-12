@@ -1,4 +1,6 @@
 "use client";
+
+import { applyBoardContent } from "./projects";
 import { setFileSaveState } from "./file-save-state";
 
 import { useEffect, useRef, useCallback } from "react";
@@ -168,6 +170,8 @@ export function TauriFileSync() {
       const freshLocalFiles = initialSyncDone.current ? await readLocalFiles(localSyncFolder) : localFiles;
       let storeChanged = false;
       const updatedTabs = [...useEditorStore.getState().tabs];
+      let projectData = useEditorStore.getState().projectData;
+      const acceptedFiles: { name: string; content: string }[] = [];
 
       for (const localFile of freshLocalFiles) {
         const lastContent = lastSyncedContent.current.get(localFile.name);
@@ -177,16 +181,19 @@ export function TauriFileSync() {
             (t) => t.origin === "local" && ensureExtension(t.title, t.noteType) === localFile.name
           );
           if (tabIdx !== -1 && updatedTabs[tabIdx].content !== localFile.content) {
-            updatedTabs[tabIdx] = { ...updatedTabs[tabIdx], content: localFile.content };
+            const replacement = { ...updatedTabs[tabIdx], content: localFile.content };
+            if (replacement.noteType === "kanban") projectData = applyBoardContent(projectData, replacement);
+            updatedTabs[tabIdx] = replacement;
             storeChanged = true;
           }
-          lastSyncedContent.current.set(localFile.name, localFile.content);
+          acceptedFiles.push(localFile);
         }
       }
 
       if (storeChanged) {
-        useEditorStore.setState({ tabs: updatedTabs });
+        useEditorStore.setState({ tabs: updatedTabs, projectData });
       }
+      for (const file of acceptedFiles) lastSyncedContent.current.set(file.name, file.content);
       setFileSaveState({ status: "saved", error: null });
     } catch (error) {
       setFileSaveState({ status: "error", error: error instanceof Error ? error.message : "Folder sync failed. Check that the folder is still available." });

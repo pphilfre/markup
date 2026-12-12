@@ -564,6 +564,9 @@
   color: var(--muted-foreground);
   font-size: 11px;
   margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .document-row-main:hover strong {
   color: var(--primary);
@@ -784,14 +787,6 @@
 .task-row-done .task-row-title {
   text-decoration: line-through;
   color: var(--muted-foreground);
-}
-.task-project-name {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted-foreground);
-  font-size: 11px;
 }
 .task-link-count {
   display: flex;
@@ -1295,9 +1290,6 @@
   .task-view-tools .workspace-search-field {
     min-width: 150px;
   }
-  .task-project-name {
-    display: none;
-  }
 }
 @media (max-width: 800px) {
   .workspace-menu-button {
@@ -1390,8 +1382,7 @@
   .workspace-page-heading > button {
     font-size: 12px;
   }
-  .task-link-count,
-  .task-project-name {
+  .task-link-count {
     display: none;
   }
   .task-status-select {
@@ -1403,15 +1394,8 @@
   .task-due {
     font-size: 10px;
   }
-  .task-view-tools .workspace-search-field {
-    order: 3;
-    flex-basis: 100%;
-  }
   .completed-filter {
     margin-left: auto;
-  }
-  .task-view-tools > .workspace-select {
-    max-width: 125px;
   }
   .document-formatting .formatting-actions {
     gap: 0;

@@ -97,7 +97,7 @@ export async function getAuthSession(req: NextRequest, reportUnavailable = false
 }
 
 export async function getAuthUser(req: NextRequest): Promise<AuthUser | null> {
-  return (await getAuthSession(req))?.user ?? null;
+  return (await getAuthSession(req, true))?.user ?? null;
 }
 
 export async function requireAuthUser(req: NextRequest): Promise<AuthUser> {

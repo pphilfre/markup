@@ -25,6 +25,67 @@ const {
 const { projectSlice } = require("../src/lib/project-actions.ts");
 const { applyLinePrefix } = require("../src/lib/markdown-format.ts");
 const { getWorkbenchLayout, getSplitLayout } = require("../src/lib/workbench-layout.ts");
+const { getFolderPath, getWorkspaceFolders } = require("../src/lib/document-links.ts");
+const { readWorkspaceFile } = require("../src/lib/workspace-file-import.ts");
+
+test("folder paths distinguish matching names and tolerate broken parent links", () => {
+  const folders = [
+    { id: "english", name: "English", parentId: null },
+    { id: "physics", name: "Physics", parentId: null },
+    { id: "english-notes", name: "Notes", parentId: "english" },
+    { id: "physics-notes", name: "Notes", parentId: "physics" },
+    { id: "moved", name: "Moved", parentId: "missing" },
+    { id: "cycle", name: "Cycle", parentId: "cycle" },
+  ];
+  assert.equal(getFolderPath("english-notes", folders), "English / Notes");
+  assert.equal(getFolderPath("physics-notes", folders), "Physics / Notes");
+  assert.equal(getFolderPath("moved", folders), "Moved");
+  assert.equal(getFolderPath("cycle", folders), "Cycle");
+  assert.equal(getFolderPath(null, folders), "");
+});
+
+test("workspace folder choices keep shared folders and exclude other project trees", () => {
+  const folders = [
+    { id: "shared", parentId: null },
+    { id: "personal", parentId: null },
+    { id: "work", parentId: null },
+    { id: "work-notes", parentId: "work" },
+    { id: "work-drafts", parentId: "work-notes" },
+  ];
+  const projects = {
+    personal: { workspaceId: "default", folderId: "personal" },
+    work: { workspaceId: "work", folderId: "work" },
+  };
+  assert.deepEqual(getWorkspaceFolders(folders, projects, "default").map(({ id }) => id), ["shared", "personal"]);
+  assert.deepEqual(getWorkspaceFolders(folders, projects, "work").map(({ id }) => id), ["shared", "work", "work-notes", "work-drafts"]);
+});
+
+test("workspace import normalizes text and board extensions and preserves the destination", async () => {
+  const note = await readWorkspaceFile(new File(["# Notes"], "Planning.MARKDOWN"), "work");
+  assert.equal(note.title, "Planning.md");
+  assert.equal(note.noteType, "note");
+  assert.equal(note.content, "# Notes");
+  assert.equal(note.workspaceId, "work");
+
+  const content = JSON.stringify({
+    columns: [{ id: "todo", title: "To do", cards: [{ id: "check", title: "Check import" }] }],
+  });
+  const board = await readWorkspaceFile(new File([content], "Planning.KANBAN"), "work");
+  const data = migrateProjectData(emptyProjectData(), [board]);
+  assert.equal(board.title, "Planning.kanban");
+  assert.equal(data.tasks[`${board.id}:check`].workspaceId, "work");
+});
+
+test("PDF imports keep the bytes locally and unsupported or empty PDF files are rejected", async () => {
+  const bytes = Uint8Array.from([37, 80, 68, 70, 0, 255]);
+  const pdf = await readWorkspaceFile(new File([bytes], "Sample.PDF"), "default");
+  const content = JSON.parse(pdf.content);
+  assert.equal(pdf.title, "Sample.pdf");
+  assert.equal(pdf.origin, "local");
+  assert.deepEqual(Buffer.from(content.dataBase64, "base64"), Buffer.from(bytes));
+  await assert.rejects(readWorkspaceFile(new File([], "Empty.pdf"), "default"), /empty/);
+  await assert.rejects(readWorkspaceFile(new File([], "Other.zip"), "default"), /Unsupported/);
+});
 
 test("navigation becomes a drawer before a narrow window loses writing space", () => {
   for (const width of [320, 390, 768, 879]) {
@@ -167,7 +228,7 @@ test("invalid board content is preserved without inventing tasks", () => {
     const tab = { ...board(), content };
     const data = migrateProjectData(emptyProjectData(), [tab]);
     assert.equal(Object.keys(data.tasks).length, 0);
-    assert.ok(data.boards[tab.id].columns.length);
+    assert.equal(data.boards[tab.id], undefined);
     assert.equal(tab.content, content);
   }
 });
@@ -454,6 +515,32 @@ test("manual drops insert cards between neighbours with tied order values", () =
   assert.deepEqual([tasks[first].order, tasks[dragged].order, tasks[target].order], [0, 1, 2]);
 });
 
+test("moving a card in workspace Tasks updates its source board and its projected content", () => {
+  resetEditor();
+  const state = useEditorStore.getState();
+  state.createKanban();
+  const boardId = useEditorStore.getState().activeTabId;
+  const columns = useEditorStore.getState().projectData.boards[boardId].columns;
+  state.updateBoard(boardId, { columns: columns.filter((column) => column.status !== "done") });
+  const id = state.addTask("Check shared status", { boardId });
+  const looseId = state.addTask("Already complete", { status: "done" });
+
+  state.moveTask(id, [looseId], { status: "done" }, looseId);
+  let current = useEditorStore.getState();
+  const doneColumn = current.projectData.boards[boardId].columns.find((column) => column.status === "done");
+  assert.equal(current.projectData.tasks[id].columnId, doneColumn.id);
+  assert.ok(current.projectData.tasks[id].order < current.projectData.tasks[looseId].order);
+  assert.equal(JSON.parse(current.tabs.find((tab) => tab.id === boardId).content).columns.find((column) => column.id === doneColumn.id).cards[0].completed, true);
+
+  const alternate = { ...doneColumn, id: "released", title: "Released" };
+  state.updateBoard(boardId, { columns: [...current.projectData.boards[boardId].columns, alternate] });
+  state.moveTask(id, [], { columnId: alternate.id });
+  state.moveTask(id, [looseId], { status: "done" });
+  current = useEditorStore.getState();
+  assert.equal(current.projectData.tasks[id].columnId, alternate.id);
+  assert.equal(current.projectData.tasks[id].status, "done");
+});
+
 test("creating a task from a note requires confirmation and preserves the source link", () => {
   resetEditor();
   useEditorStore.getState().createTab();
@@ -631,6 +718,37 @@ test("a workspace switch clears the previous project's destination and pending t
   assert.deepEqual(current.navigation, { page: "home", projectId: null });
   assert.equal(current.newTabTemplateDialogOpen, false);
   assert.equal(current.newTabTemplateContext, null);
+});
+
+test("switching workspaces preserves their open tabs, active document and editor view", () => {
+  resetEditor();
+  const state = useEditorStore.getState();
+  const personal = state.activeProfileId;
+  state.createTab();
+  const first = useEditorStore.getState().activeTabId;
+  state.createTab();
+  const second = useEditorStore.getState().activeTabId;
+  state.setViewMode("split");
+  const other = state.createProfile("Other");
+  state.switchProfile(other);
+  assert.deepEqual(useEditorStore.getState().openTabIds, []);
+  state.createWhiteboard();
+  const whiteboard = useEditorStore.getState().activeTabId;
+
+  state.switchProfile(personal);
+  let current = useEditorStore.getState();
+  assert.deepEqual(current.openTabIds, [first, second]);
+  assert.equal(current.activeTabId, second);
+  assert.equal(current.viewMode, "split");
+
+  state.openTab(whiteboard);
+  assert.equal(useEditorStore.getState().activeProfileId, other);
+  assert.deepEqual(useEditorStore.getState().openTabIds, [whiteboard]);
+  state.deleteTab(first);
+  state.switchProfile(personal);
+  current = useEditorStore.getState();
+  assert.deepEqual(current.openTabIds, [second]);
+  assert.equal(current.activeTabId, second);
 });
 
 test("closing or deleting a board returns to the next note in source mode", () => {
@@ -841,4 +959,73 @@ test("moving a board across workspaces updates its shared tasks and clears the o
     useEditorStore.getState().projectData.documents[id].projectId,
     null,
   );
+});
+
+
+test("unreadable remote boards retain their bytes and can recover after correction", () => {
+  const tab = { ...board(), content: "{broken" };
+  const state = { tabs: [], projectData: emptyProjectData(), documentHistory: {} };
+  const { reconcileRemoteProjectState } = require("../src/lib/project-sync.ts");
+  const result = reconcileRemoteProjectState(state, [tab], emptyProjectData());
+  assert.equal(result.tabs[0].content, "{broken");
+  assert.equal(result.projectData.boards[tab.id], undefined);
+  const corrected = reconcileRemoteProjectState(result, [board()], emptyProjectData());
+  assert.ok(corrected.projectData.tasks["board-a:card-1"]);
+});
+
+test("legacy unchecked Done cards and records without IDs survive projection", () => {
+  const tab = { ...board(), content: JSON.stringify({ columns: [
+    { title: "Done", cards: [{ title: "Still unfinished", completed: false }] },
+  ] }) };
+  const first = migrateProjectData(emptyProjectData(), [tab]);
+  const task = Object.values(first.tasks)[0];
+  assert.equal(task.title, "Still unfinished");
+  assert.equal(task.status, "todo");
+  const canonical = serializeBoard(first.boards[tab.id], [task]);
+  const second = migrateProjectData(emptyProjectData(), [{ ...tab, content: canonical }]);
+  assert.equal(Object.values(second.tasks)[0].id, task.id);
+  assert.equal(Object.values(second.tasks)[0].status, "todo");
+});
+
+test("merging a concurrently added card repairs its removed column", () => {
+  const local = migrateProjectData(emptyProjectData(), [board()]);
+  const remote = structuredClone(local);
+  remote.boards["board-a"].columns = remote.boards["board-a"].columns.slice(1);
+  remote.boards["board-a"].updatedAt = 10;
+  const result = mergeProjectData(local, remote);
+  const task = result.tasks["board-a:card-1"];
+  assert.ok(result.boards["board-a"].columns.some((column) => column.id === task.columnId));
+  assert.ok(serializeBoard(result.boards["board-a"], Object.values(result.tasks)).includes(task.title));
+});
+
+test("board-only reordering preserves untouched workspace task positions", () => {
+  resetEditor();
+  const state = useEditorStore.getState();
+  const loose = state.addTask("Loose");
+  state.createKanban();
+  const boardId = useEditorStore.getState().activeTabId;
+  const first = state.addTask("First", { boardId });
+  const second = state.addTask("Second", { boardId });
+  const columnId = useEditorStore.getState().projectData.tasks[first].columnId;
+  state.moveTask(first, [second], { columnId });
+  const tasks = useEditorStore.getState().projectData.tasks;
+  assert.ok(tasks[loose].order < tasks[second].order);
+  assert.ok(tasks[second].order < tasks[first].order);
+});
+
+test("Convex URL validation rejects dotted action hosts and empty delimiters", () => {
+  const { normalizeConvexServerUrl } = require("../src/lib/server-url.ts");
+  for (const url of ["https://demo.convex.site./", "https://demo.convex.site/", "https://example.com/?", "https://example.com/#"]) {
+    assert.equal(normalizeConvexServerUrl(url), null);
+  }
+  assert.equal(normalizeConvexServerUrl(" https://demo.convex.cloud/ "), "https://demo.convex.cloud");
+});
+
+test("live typing preserves code spans and valid ordered-list markers", () => {
+  const { markdownTypingEdit, markdownListBreak } = require("../src/lib/markdown-typing.ts");
+  const settings = { smartQuotes: true, autoPunctuation: true };
+  assert.equal(markdownTypingEdit(settings, "`ab ", "", " ", "cd`"), null);
+  assert.equal(markdownTypingEdit(settings, "Use `x` and ", "", '"').text, "“");
+  assert.equal(markdownListBreak("999999999. item", true, true).prefix, "999999999. ");
+  assert.equal(markdownListBreak("999999998. item", true, true).prefix, "999999999. ");
 });

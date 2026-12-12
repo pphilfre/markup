@@ -229,6 +229,7 @@ export interface Settings {
   sidebarWidth: number; // px
   compactMode: boolean;
   showIconsInSidebar: boolean;
+  fileTreeOnly: boolean;
   showFileExtensions: boolean;
   iconTheme: "default" | "minimal" | "colorful";
   promptForTemplateOnNewFile: boolean;
@@ -281,6 +282,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 44,
   compactMode: false,
   showIconsInSidebar: true,
+  fileTreeOnly: false,
   showFileExtensions: true,
   iconTheme: "default",
   promptForTemplateOnNewFile: false,
@@ -291,7 +293,7 @@ export const DEFAULT_SETTINGS: Settings = {
   checkboxStyle: "default",
   customFontFamily: null,
   // Panel sizes
-  fileTreeWidth: 300,
+  fileTreeWidth: 264,
   splitRatio: 0.5,
 };
 
@@ -355,6 +357,8 @@ export const WORKSPACE_PRESETS: Array<{
   },
 ];
 
+type WorkspaceTabSession = { openTabIds: string[]; activeTabId: string | null; viewMode: ViewMode };
+
 export interface EditorState extends ProjectSlice {
   documentHistory: Record<string, DocumentSnapshot[]>;
   restoreSnapshot: (documentId: string, snapshotId: string) => void;
@@ -362,6 +366,7 @@ export interface EditorState extends ProjectSlice {
   openTabIds: string[]; // IDs of tabs visible in the tab bar
   activeTabId: string | null;
   viewMode: ViewMode;
+  inactiveWorkspaceTabs: Record<string, WorkspaceTabSession>;
   theme: Theme;
   _hydrated: boolean;
 
@@ -416,8 +421,8 @@ export interface EditorState extends ProjectSlice {
   // Inline editor target (not serialised)
   inlineTextarea: HTMLTextAreaElement | null;
   setInlineTextarea: (el: HTMLTextAreaElement | null) => void;
-  inlineSelection: { lineIndex: number; from: number; to: number } | null;
-  setInlineSelection: (sel: { lineIndex: number; from: number; to: number } | null) => void;
+  inlineSelection: { start: number; from: number; to: number } | null;
+  setInlineSelection: (sel: { start: number; from: number; to: number } | null) => void;
 
   // Tab actions
   createTab: (folderId?: string | null) => void;
@@ -606,6 +611,20 @@ function viewModeForTab(tab: Tab | undefined, current: ViewMode): ViewMode {
   return current === "split" || current === "preview" || current === "inline" ? current : "editor";
 }
 
+function swapWorkspaceTabs(state: EditorState, workspaceId: string) {
+  const tabIds = new Set(state.tabs.filter((tab) => getTabWorkspaceId(tab) === workspaceId).map((tab) => tab.id));
+  const previous = state.inactiveWorkspaceTabs[workspaceId];
+  const openTabIds = (previous?.openTabIds ?? []).filter((id) => tabIds.has(id));
+  const activeTabId = previous?.activeTabId === null ? null
+    : openTabIds.find((id) => id === previous?.activeTabId) ?? openTabIds[0] ?? null;
+  const inactiveWorkspaceTabs = {
+    ...state.inactiveWorkspaceTabs,
+    [state.activeProfileId]: { openTabIds: state.openTabIds, activeTabId: state.activeTabId, viewMode: state.viewMode },
+  };
+  delete inactiveWorkspaceTabs[workspaceId];
+  return { inactiveWorkspaceTabs, openTabIds, activeTabId, viewMode: previous?.viewMode ?? "editor" };
+}
+
 // ---------------------------------------------------------------------------
 // Persistence helpers (IndexedDB via idb-keyval)
 // ---------------------------------------------------------------------------
@@ -618,6 +637,7 @@ interface PersistedState {
   openTabIds: string[];
   activeTabId: string | null;
   viewMode: ViewMode;
+  inactiveWorkspaceTabs?: Record<string, WorkspaceTabSession>;
   theme: Theme;
   folders: Folder[];
   settings: Settings;
@@ -664,6 +684,7 @@ export const useEditorStore = create<EditorState>()(
     openTabIds: [],
     activeTabId: null,
     viewMode: "editor",
+    inactiveWorkspaceTabs: {},
     theme: "dark",
     editorView: null,
     inlineTextarea: null,
@@ -942,10 +963,14 @@ export const useEditorStore = create<EditorState>()(
       }),
 
     deleteProfile: (id) => {
-      const { profiles, activeProfileId, workspaceSettings } = get();
+      const { profiles, activeProfileId, workspaceSettings, inactiveWorkspaceTabs, openTabIds, tabs } = get();
       if (profiles.length <= 1) return; // can't delete last
       const next = profiles.filter((p) => p.id !== id);
       const fallbackId = activeProfileId === id ? next[0].id : activeProfileId;
+      const nextSessions = { ...inactiveWorkspaceTabs };
+      delete nextSessions[id];
+      if (activeProfileId === id) delete nextSessions[fallbackId];
+      const fallbackTabIds = new Set(tabs.filter((tab) => getTabWorkspaceId(tab) === fallbackId).map((tab) => tab.id));
 
       const nextWorkspaceSettings = { ...workspaceSettings };
       delete nextWorkspaceSettings[id];
@@ -963,8 +988,12 @@ export const useEditorStore = create<EditorState>()(
           boards: Object.fromEntries(Object.entries(get().projectData.boards).map(([key, board]) => [key, board.workspaceId === id ? { ...board, workspaceId: fallbackId, updatedAt: Date.now() } : board])),
           trash: Object.fromEntries(Object.entries(get().projectData.trash).map(([key, entry]) => [key, getTabWorkspaceId(entry.document) === id ? { ...entry, document: { ...entry.document, workspaceId: fallbackId }, updatedAt: Date.now() } : entry])),
         },
-        tabs: get().tabs.map((tab) => (getTabWorkspaceId(tab) === id ? { ...tab, workspaceId: fallbackId } : tab)),
+        tabs: tabs.map((tab) => (getTabWorkspaceId(tab) === id ? { ...tab, workspaceId: fallbackId } : tab)),
         activeProfileId: fallbackId,
+        inactiveWorkspaceTabs: nextSessions,
+        openTabIds: activeProfileId === id
+          ? [...new Set([...(inactiveWorkspaceTabs[fallbackId]?.openTabIds ?? []).filter((tabId) => fallbackTabIds.has(tabId)), ...openTabIds])]
+          : openTabIds,
         workspaceSettings: nextWorkspaceSettings,
         settings: nextWorkspaceSettings[fallbackId],
       });
@@ -973,9 +1002,8 @@ export const useEditorStore = create<EditorState>()(
     switchProfile: (id) =>
       set((s) => {
         if (s.activeProfileId === id || !s.profiles.some((profile) => profile.id === id)) return s;
-        const workspaceTabs = s.tabs.filter((tab) => getTabWorkspaceId(tab) === id);
-        const nextOpenTabIds = s.openTabIds.filter((tabId) => workspaceTabs.some((tab) => tab.id === tabId));
-        const nextActiveTab = workspaceTabs.find((tab) => tab.id === nextOpenTabIds[0]);
+        const session = swapWorkspaceTabs(s, id);
+        const activeTab = s.tabs.find((tab) => tab.id === session.activeTabId);
 
         const nextSettings = {
           ...DEFAULT_SETTINGS,
@@ -989,9 +1017,8 @@ export const useEditorStore = create<EditorState>()(
             ...s.workspaceSettings,
             [id]: nextSettings,
           },
-          openTabIds: nextOpenTabIds,
-          activeTabId: nextActiveTab?.id ?? null,
-          viewMode: viewModeForTab(nextActiveTab, "editor"),
+          ...session,
+          viewMode: session.viewMode === "graph" ? "graph" : viewModeForTab(activeTab, session.viewMode),
           navigation: { page: "home", projectId: null },
           selectedTaskId: null,
           taskDraft: null,
@@ -1102,6 +1129,7 @@ export const useEditorStore = create<EditorState>()(
           openTabIds: active && !normalizedOpenTabIds.includes(active.id)
             ? [...normalizedOpenTabIds, active.id] : normalizedOpenTabIds,
           activeTabId: normalizedActiveTabId,
+          inactiveWorkspaceTabs: saved.inactiveWorkspaceTabs ?? {},
           viewMode: saved.viewMode === "graph" ? "graph" : viewModeForTab(active, saved.viewMode),
           theme: saved.theme ?? "dark",
           folders: saved.folders ?? [],
@@ -1238,13 +1266,8 @@ export const useEditorStore = create<EditorState>()(
         const tabWorkspaceId = getTabWorkspaceId(tab);
         const workspaceExists = s.profiles.some((profile) => profile.id === tabWorkspaceId);
         const nextActiveProfileId = workspaceExists ? tabWorkspaceId : s.activeProfileId;
-        const workspaceTabIds = new Set(
-          s.tabs
-            .filter((candidate) => getTabWorkspaceId(candidate) === nextActiveProfileId)
-            .map((candidate) => candidate.id)
-        );
-
-        const baseOpenTabs = s.openTabIds.filter((tabId) => workspaceTabIds.has(tabId));
+        const session = nextActiveProfileId === s.activeProfileId ? s : swapWorkspaceTabs(s, nextActiveProfileId);
+        const baseOpenTabs = session.openTabIds;
         const nextOpenTabIds = baseOpenTabs.includes(id) ? baseOpenTabs : [...baseOpenTabs, id];
 
         return {
@@ -1254,9 +1277,10 @@ export const useEditorStore = create<EditorState>()(
           taskDraft: null,
           projectData: { ...s.projectData, documents: { ...s.projectData.documents, [id]: { ...(s.projectData.documents[id] ?? defaultDocumentMeta(id)), lastOpenedAt: Date.now() } } },
           settings: s.workspaceSettings[nextActiveProfileId] ?? s.settings,
+          inactiveWorkspaceTabs: session.inactiveWorkspaceTabs,
           openTabIds: nextOpenTabIds,
           activeTabId: id,
-          viewMode: viewModeForTab(tab, s.viewMode),
+          viewMode: viewModeForTab(tab, session.viewMode),
         };
       });
     },
@@ -1406,31 +1430,11 @@ export const useEditorStore = create<EditorState>()(
         return;
       }
 
-      const s = get();
-      if (!s.inlineSelection || !s.activeTabId) return;
-      const tab = s.tabs.find((t) => t.id === s.activeTabId);
-      if (!tab) return;
-
-      const { lineIndex, from, to } = s.inlineSelection;
-      const lines = tab.content.split("\n");
-      if (lineIndex < 0 || lineIndex >= lines.length) return;
-      const line = lines[lineIndex] ?? "";
-      const selected = line.slice(from, to);
-
-      const text = snippet.includes("$SEL")
-        ? snippet.replace("$SEL", selected)
-        : snippet + selected;
-
-      lines[lineIndex] = line.slice(0, from) + text + line.slice(to);
-      s.updateContent(tab.id, lines.join("\n"));
-
-      queueMicrotask(() => {
-        const el = get().inlineTextarea;
-        if (!el) return;
-        el.focus();
+      editInlineSelection(get(), (value, from, to) => {
+        const selected = value.slice(from, to);
+        const text = snippet.includes("$SEL") ? snippet.replace("$SEL", selected) : snippet + selected;
         const anchor = from + text.length;
-        el.setSelectionRange(anchor, anchor);
-        get().setInlineSelection({ lineIndex, from: anchor, to: anchor });
+        return [value.slice(0, from) + text + value.slice(to), anchor, anchor];
       });
     },
 
@@ -1459,28 +1463,14 @@ export const useEditorStore = create<EditorState>()(
         return;
       }
 
-      const s = get();
-      if (!s.inlineSelection || !s.activeTabId) return;
-      const tab = s.tabs.find((t) => t.id === s.activeTabId);
-      if (!tab) return;
-
-      const { lineIndex } = s.inlineSelection;
-      const lines = tab.content.split("\n");
-      if (lineIndex < 0 || lineIndex >= lines.length) return;
-
-      const line = lines[lineIndex] ?? "";
-      const nextLine = applyLinePrefix(line, prefix);
-
-      lines[lineIndex] = nextLine;
-      s.updateContent(tab.id, lines.join("\n"));
-
-      queueMicrotask(() => {
-        const el = get().inlineTextarea;
-        if (!el) return;
-        el.focus();
-        const anchor = Math.min(prefix.length, nextLine.length);
-        el.setSelectionRange(anchor, anchor);
-        get().setInlineSelection({ lineIndex, from: anchor, to: anchor });
+      editInlineSelection(get(), (value, from, to) => {
+        const start = from === 0 ? 0 : value.lastIndexOf("\n", from - 1) + 1;
+        const nextBreak = value.indexOf("\n", to);
+        const end = nextBreak === -1 ? value.length : nextBreak;
+        const replacement = value.slice(start, end).split("\n")
+          .map((line, index) => applyLinePrefix(line, prefix, index)).join("\n");
+        const anchor = from === to ? start + Math.min(prefix.length, replacement.length) : start + replacement.length;
+        return [value.slice(0, start) + replacement + value.slice(end), from === to ? anchor : start, anchor];
       });
     },
 
@@ -1501,25 +1491,9 @@ export const useEditorStore = create<EditorState>()(
         return;
       }
 
-      if (!s.inlineSelection || !s.activeTabId) return;
-      const tab = s.tabs.find((t) => t.id === s.activeTabId);
-      if (!tab) return;
-
-      const { lineIndex, from, to } = s.inlineSelection;
-      const lines = tab.content.split("\n");
-      if (lineIndex < 0 || lineIndex >= lines.length) return;
-
-      const line = lines[lineIndex] ?? "";
-      lines[lineIndex] = line.slice(0, from) + linkText + line.slice(to);
-      s.updateContent(tab.id, lines.join("\n"));
-
-      queueMicrotask(() => {
-        const el = get().inlineTextarea;
-        if (!el) return;
-        el.focus();
+      editInlineSelection(s, (value, from, to) => {
         const anchor = from + linkText.length;
-        el.setSelectionRange(anchor, anchor);
-        get().setInlineSelection({ lineIndex, from: anchor, to: anchor });
+        return [value.slice(0, from) + linkText + value.slice(to), anchor, anchor];
       });
     },
 
@@ -1554,49 +1528,44 @@ export const useEditorStore = create<EditorState>()(
         return;
       }
 
-      const s = get();
-      if (!s.inlineSelection || !s.activeTabId) return;
-      const tab = s.tabs.find((t) => t.id === s.activeTabId);
-      if (!tab) return;
-
-      const { lineIndex, from, to } = s.inlineSelection;
-      const lines = tab.content.split("\n");
-      if (lineIndex < 0 || lineIndex >= lines.length) return;
-      const line = lines[lineIndex] ?? "";
-
-      const beforeLen = before.length;
-      const afterLen = after.length;
-      const textBefore = from >= beforeLen ? line.slice(from - beforeLen, from) : "";
-      const textAfter = line.slice(to, to + afterLen);
-
-      let nextLine = line;
-      let nextFrom = from;
-      let nextTo = to;
-
-      if (textBefore === before && textAfter === after) {
-        nextLine = line.slice(0, from - beforeLen) + line.slice(from, to) + line.slice(to + afterLen);
-        nextFrom = from - beforeLen;
-        nextTo = to - beforeLen;
-      } else {
-        const selected = line.slice(from, to);
-        nextLine = line.slice(0, from) + before + selected + after + line.slice(to);
-        nextFrom = from + beforeLen;
-        nextTo = from + beforeLen + selected.length;
-      }
-
-      lines[lineIndex] = nextLine;
-      s.updateContent(tab.id, lines.join("\n"));
-
-      queueMicrotask(() => {
-        const el = get().inlineTextarea;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(nextFrom, nextTo);
-        get().setInlineSelection({ lineIndex, from: nextFrom, to: nextTo });
+      editInlineSelection(get(), (value, from, to) => {
+        const selected = value.slice(from, to);
+        if (from >= before.length && value.slice(from - before.length, from) === before && value.slice(to, to + after.length) === after) {
+          return [value.slice(0, from - before.length) + selected + value.slice(to + after.length), from - before.length, to - before.length];
+        }
+        return [value.slice(0, from) + before + selected + after + value.slice(to), from + before.length, to + before.length];
       });
     },
   }))
 );
+
+/** Apply a formatting command to the active Live block. Selection is relative to the textarea. */
+function editInlineSelection(
+  state: ReturnType<typeof useEditorStore.getState>,
+  edit: (value: string, from: number, to: number) => [value: string, from: number, to: number],
+) {
+  const { inlineSelection, inlineTextarea, activeTabId, tabs } = state;
+  const tab = tabs.find((item) => item.id === activeTabId);
+  if (!inlineSelection || !inlineTextarea || !tab) return;
+  const { start, from, to } = inlineSelection;
+  const value = inlineTextarea.value;
+  let end = start;
+  let normalized = "";
+  while (end < tab.content.length && normalized.length < value.length) {
+    const char = tab.content[end++];
+    if (char === "\r" && tab.content[end] === "\n") end++;
+    normalized += char === "\r" ? "\n" : char;
+  }
+  if (normalized !== value) return;
+  const [replacement, nextFrom, nextTo] = edit(value, from, to);
+  state.updateContent(tab.id, tab.content.slice(0, start) + replacement + tab.content.slice(end));
+  requestAnimationFrame(() => {
+    if (useEditorStore.getState().inlineTextarea !== inlineTextarea) return;
+    inlineTextarea.focus();
+    inlineTextarea.setSelectionRange(nextFrom, nextTo);
+    state.setInlineSelection({ start, from: nextFrom, to: nextTo });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Auto-persist
@@ -1605,6 +1574,11 @@ export const useEditorStore = create<EditorState>()(
 let persistTimeout: ReturnType<typeof setTimeout> | null = null;
 let pendingSave: Promise<void> = Promise.resolve();
 let saveRevision = 0;
+
+function confirmUnsavedChanges(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
 
 export function flushLocalSave() {
   if (persistTimeout) clearTimeout(persistTimeout);
@@ -1615,16 +1589,22 @@ export function flushLocalSave() {
   const slice: PersistedState = {
     projectData: s.projectData, navigation: s.navigation, documentHistory: s.documentHistory,
     tabs: s.tabs, openTabIds: s.openTabIds, activeTabId: s.activeTabId, viewMode: s.viewMode,
+    inactiveWorkspaceTabs: s.inactiveWorkspaceTabs,
     theme: s.theme, folders: s.folders, settings: s.settings, workspaceSettings: s.workspaceSettings,
     fileTreeOpen: s.fileTreeOpen, profiles: s.profiles, activeProfileId: s.activeProfileId,
     tagColors: s.tagColors, zoomLevel: s.zoomLevel, localSyncFolder: s.localSyncFolder,
     serverMode: s.serverMode, localServerUrl: s.localServerUrl,
   };
+  if (typeof window !== "undefined") window.addEventListener("beforeunload", confirmUnsavedChanges);
   setLocalSaveState({ status: "saving", error: null });
   pendingSave = pendingSave.catch(() => {}).then(() => saveToStorage(slice)).then(() => {
-    if (revision === saveRevision) setLocalSaveState({ status: "saved", savedAt: Date.now(), error: null });
+    if (revision !== saveRevision) return;
+    if (typeof window !== "undefined") window.removeEventListener("beforeunload", confirmUnsavedChanges);
+    setLocalSaveState({ status: "saved", savedAt: Date.now(), error: null });
   }).catch((error: unknown) => {
-    setLocalSaveState({ status: "error", error: error instanceof Error ? error.message : "Device storage is unavailable." });
+    if (revision === saveRevision) {
+      setLocalSaveState({ status: "error", error: error instanceof Error ? error.message : "Device storage is unavailable." });
+    }
     throw error;
   });
   return pendingSave;
@@ -1652,13 +1632,18 @@ useEditorStore.subscribe((state, previous) => {
 });
 
 useEditorStore.subscribe((s, previous) => {
-  if (!s._hydrated || (s.tabs === previous.tabs && s.projectData === previous.projectData && s.navigation === previous.navigation && s.openTabIds === previous.openTabIds && s.activeTabId === previous.activeTabId && s.settings === previous.settings && s.profiles === previous.profiles && s.folders === previous.folders && s.viewMode === previous.viewMode && s.theme === previous.theme && s.documentHistory === previous.documentHistory && s.workspaceSettings === previous.workspaceSettings && s.fileTreeOpen === previous.fileTreeOpen && s.activeProfileId === previous.activeProfileId && s.tagColors === previous.tagColors && s.zoomLevel === previous.zoomLevel && s.localSyncFolder === previous.localSyncFolder && s.serverMode === previous.serverMode && s.localServerUrl === previous.localServerUrl)) return;
+  if (!s._hydrated) return;
+  if (s.inactiveWorkspaceTabs === previous.inactiveWorkspaceTabs && s.tabs === previous.tabs && s.projectData === previous.projectData && s.navigation === previous.navigation && s.openTabIds === previous.openTabIds && s.activeTabId === previous.activeTabId && s.settings === previous.settings && s.profiles === previous.profiles && s.folders === previous.folders && s.viewMode === previous.viewMode && s.theme === previous.theme && s.documentHistory === previous.documentHistory && s.workspaceSettings === previous.workspaceSettings && s.fileTreeOpen === previous.fileTreeOpen && s.activeProfileId === previous.activeProfileId && s.tagColors === previous.tagColors && s.zoomLevel === previous.zoomLevel && s.localSyncFolder === previous.localSyncFolder && s.serverMode === previous.serverMode && s.localServerUrl === previous.localServerUrl) return;
   if (persistTimeout) clearTimeout(persistTimeout);
   saveRevision += 1;
+  if (typeof window !== "undefined") window.addEventListener("beforeunload", confirmUnsavedChanges);
   setLocalSaveState({ status: "saving", error: null });
   persistTimeout = setTimeout(() => { void flushLocalSave().catch(() => {}); }, 200);
 });
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => { void flushLocalSave().catch(() => {}); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") void flushLocalSave().catch(() => {}); });
+  const flushScheduledSave = () => {
+    if (persistTimeout) void flushLocalSave().catch(() => {});
+  };
+  window.addEventListener("pagehide", flushScheduledSave);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushScheduledSave(); });
 }

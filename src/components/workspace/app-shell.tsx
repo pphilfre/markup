@@ -1,8 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Folder, Menu, PanelLeft, PanelRight, Pin, Plus, Search, Share2, Sparkles, X, Settings } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, List, Menu, PanelLeft, PanelRight, Pencil, Search, Sparkles, SquareX, Star, X, Settings } from "lucide-react";
+import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { getTabWorkspaceId, useEditorStore, type Tab } from "@/lib/store";
 import { titleWithoutExtension } from "@/lib/projects";
+import { requestWorkspaceImport } from "@/lib/workspace-file-import";
+import { getFolderPath, getFolderTrail } from "@/lib/document-links";
 import { useAiChatStore } from "@/lib/ai-chat-store";
 import { useLayoutSize } from "@/lib/use-layout-size";
 import { getWorkbenchLayout, MIN_NAVIGATION_WIDTH } from "@/lib/workbench-layout";
@@ -21,7 +24,8 @@ import { DocumentActions, EditorToolbar } from "./editor-toolbar";
 import { SaveStatus } from "./save-status";
 import { DocumentContext } from "./document-inspector";
 import { PaneResizeHandle } from "./pane-resize-handle";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 
 import {
   Dialog,
@@ -34,8 +38,11 @@ import {
 const destinations = { home: "Home", files: "Files", recent: "Recent", tasks: "Tasks", unfiled: "Inbox", trash: "Trash", overview: "Project", notes: "Notes", resources: "Resources" };
 
 export function AppShell() {
+  const history = useNavigationHistory();
   const [newProject, setNewProject] = useState(false),
     [navigationOpen, setNavigationOpen] = useState(false);
+  const [fileScopes, setFileScopes] = useState<Record<string, string>>({});
+  const [renameId, setRenameId] = useState<string | null>(null);
   const [action, setAction] = useState<"share" | "export" | "publish" | null>(
     null,
   );
@@ -46,6 +53,8 @@ export function AppShell() {
     mode = useEditorStore((s) => s.viewMode),
     sidebarOpen = useEditorStore((s) => s.fileTreeOpen);
   const fileTreeWidth = useEditorStore((s) => s.settings.fileTreeWidth);
+  const setFileScope = (scope: string) =>
+    setFileScopes((previous) => ({ ...previous, [workspaceId]: scope }));
   const sidebarPosition = useEditorStore((s) => s.settings.sidebarPosition);
   const project = useEditorStore((s) =>
     s.navigation.projectId
@@ -56,6 +65,7 @@ export function AppShell() {
     setAiOpen = useAiChatStore((s) => s.setPanelOpen);
   const folders = useEditorStore((s) => s.folders);
   const page = useEditorStore((s) => s.navigation.page);
+  const folderId = useEditorStore((s) => s.navigation.folderId);
   const documentProject = useEditorStore((s) => {
     const id = activeId && s.projectData.documents[activeId]?.projectId;
     return id ? s.projectData.projects[id] : undefined;
@@ -70,27 +80,51 @@ export function AppShell() {
   const aiButton = useRef<HTMLButtonElement>(null);
   const afterInspectorClose = useRef<(() => void) | null>(null);
   const tabList = useRef<HTMLDivElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const documentActionsButton = useRef<HTMLButtonElement>(null);
   const [tabsOverflow, setTabsOverflow] = useState(false);
   const active = tabs.find((tab) => tab.id === activeId && getTabWorkspaceId(tab) === workspaceId);
   const currentProject = active ? documentProject : project;
+  const projectOverview = !active && page === "overview" && Boolean(project);
   const showInspector = Boolean(active && mode !== "graph" && !aiOpen &&
-    (inspectorOpen ?? (width >= 1240 && layout.inspectorCanDock)));
-  const folderPath = [];
-  const visited = new Set<string>();
-  let folderId = active?.folderId;
-  while (folderId && !visited.has(folderId)) {
-    visited.add(folderId);
-    const folder = folders.find((entry) => entry.id === folderId);
-    if (!folder) break;
-    if (folder.id !== currentProject?.folderId) folderPath.unshift(folder);
-    folderId = folder.parentId;
-  }
+    (inspectorOpen ?? (active.noteType === "note" && width >= 1240 && layout.inspectorCanDock)));
+  const folderPath = mode === "graph"
+    ? []
+    : getFolderTrail(active?.folderId ?? (!active && page === "files" ? folderId : undefined), folders)
+      .filter((folder) => folder.id !== currentProject?.folderId);
+  const openFolder = !active && page === "files" ? folderPath.at(-1) : undefined;
+  const parentFolders = openFolder ? folderPath.slice(0, -1) : folderPath;
+  const currentLabel = mode === "graph" ? "Knowledge graph"
+    : active?.title ?? openFolder?.name ?? (projectOverview ? project?.name : destinations[page]);
   const opened = openIds.flatMap((id) => {
     const tab = tabs.find((tab) => tab.id === id);
     return tab && getTabWorkspaceId(tab) === workspaceId ? [tab] : [];
   });
   const hasSelectedTab = Boolean(active && mode !== "graph");
   const panelId = hasSelectedTab ? "workspace-document-panel" : undefined;
+  const focusCurrentTab = () => {
+    requestAnimationFrame(() => {
+      const target = tabList.current?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
+      (target || searchButton.current)?.focus();
+    });
+  };
+  const closeDocument = (id: string) => {
+    useEditorStore.getState().closeTab(id);
+    focusCurrentTab();
+  };
+  const closeAction = (open: boolean) => {
+    if (open) return;
+    setAction(null);
+    requestAnimationFrame(() => (documentActionsButton.current ?? searchButton.current)?.focus());
+  };
+  const closeOtherDocuments = (id: string) => {
+    const state = useEditorStore.getState();
+    if (state.activeTabId && state.activeTabId !== id && mode !== "graph") state.openTab(id);
+    for (const tab of opened) {
+      if (tab.id !== id) state.closeTab(tab.id);
+    }
+    focusCurrentTab();
+  };
   useEffect(() => {
     const projectHandler = () => setNewProject(true),
       share = () => setAction("share"),
@@ -107,10 +141,6 @@ export function AppShell() {
       document.removeEventListener("open-publish", publish);
     };
   }, []);
-  useEffect(() => {
-    tabList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeId, mode]);
-
   useEffect(() => {
     const toggleNavigation = () => {
       if (layout.navigationIsDrawer) setNavigationOpen((open) => !open);
@@ -132,16 +162,44 @@ export function AppShell() {
   useEffect(() => {
     const list = tabList.current;
     if (!list) return;
-    const measure = () => setTabsOverflow(list.scrollWidth > list.clientWidth + 1);
+    if (!hasSelectedTab) list.scrollLeft = 0;
+    const updateEdges = () => {
+      list.toggleAttribute("data-scrolled-start", list.scrollLeft > 1);
+      list.toggleAttribute("data-scrolled-end", list.scrollLeft + list.clientWidth < list.scrollWidth - 1);
+    };
+    const measure = () => {
+      setTabsOverflow(list.scrollWidth > list.clientWidth + 1);
+      updateEdges();
+      const activeTab = list.querySelector('[aria-selected="true"], [data-tab-rename]')?.closest(".workspace-tab");
+      if (!activeTab) return;
+      const bounds = list.getBoundingClientRect();
+      const tabBounds = activeTab.getBoundingClientRect();
+      if (tabBounds.right > bounds.right) list.scrollLeft += (tabBounds.right - bounds.right) / zoom;
+      else if (tabBounds.left < bounds.left) list.scrollLeft -= (bounds.left - tabBounds.left) / zoom;
+    };
     const observer = new ResizeObserver(measure);
+    list.addEventListener("scroll", updateEdges, { passive: true });
     observer.observe(list);
     list.querySelectorAll(".workspace-tab").forEach((tab) => observer.observe(tab));
-    return () => observer.disconnect();
-  }, [openIds]);
+    return () => {
+      observer.disconnect();
+      list.removeEventListener("scroll", updateEdges);
+    };
+  }, [activeId, hasSelectedTab, openIds, renameId, zoom]);
 
   return (
     <div
       ref={shell}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        requestWorkspaceImport({ files: Array.from(event.dataTransfer.files) });
+      }}
       className={`workspace-shell markup-workbench${sidebarPosition === "right" ? " workbench-sidebar-right" : ""}`}
     >
         <div
@@ -149,7 +207,7 @@ export function AppShell() {
           style={{ width: layout.navigationWidth }}
           hidden={layout.navigationIsDrawer || !sidebarOpen}
         >
-          <Navigator onCreateProject={() => setNewProject(true)} />
+          <Navigator onCreateProject={() => setNewProject(true)} fileScope={fileScopes[workspaceId]} onScopeChange={setFileScope} />
           <PaneResizeHandle
             className="workbench-sidebar-resize"
             label="Resize navigation"
@@ -175,38 +233,53 @@ export function AppShell() {
           >
             <Menu size={19} />
           </button>}
+          <div className="workbench-history" role="group" aria-label="Navigation history">
+            <button className="workspace-icon-button" aria-label="Go back" title="Go back (Alt+Left)" aria-keyshortcuts="Alt+ArrowLeft" disabled={!history.back} onClick={() => history.move("back")}><ArrowLeft size={17} /></button>
+            <button className="workspace-icon-button" aria-label="Go forward" title="Go forward (Alt+Right)" aria-keyshortcuts="Alt+ArrowRight" disabled={!history.forward} onClick={() => history.move("forward")}><ArrowRight size={17} /></button>
+          </div>
           <nav className="workbench-location" aria-label="Breadcrumb">
-            <Folder size={16} aria-hidden />
-            {currentProject && (
+            {((currentProject && !projectOverview && mode !== "graph") || openFolder || parentFolders.length > 0) && (
+            <div className="breadcrumb-ancestors">
+            {currentProject && !projectOverview && mode !== "graph" && (
               <>
-                <ChevronRight size={12} aria-hidden />
                 <button title={currentProject.name} onClick={() => useEditorStore.getState().navigate("overview", currentProject.id)}>
                   {currentProject.name}
                 </button>
+                <ChevronRight size={12} aria-hidden />
               </>
             )}
-            {folderPath.map((folder) => (
-              <span key={folder.id} className="breadcrumb-folder">
+            {openFolder && (
+              <>
+                <button onClick={() => useEditorStore.getState().navigate("files")}>Files</button>
                 <ChevronRight size={12} aria-hidden />
+              </>
+            )}
+            {parentFolders.map((folder) => (
+              <span key={folder.id} className="breadcrumb-folder">
                 <button title={folder.name} onClick={() => useEditorStore.getState().navigate("files", null, folder.id)}>
                   {folder.name}
                 </button>
+                <ChevronRight size={12} aria-hidden />
               </span>
             ))}
-            <ChevronRight size={12} aria-hidden />
-            <span className="breadcrumb-current" aria-current="page">
-              {mode === "graph" ? "Knowledge graph" : active?.title ?? destinations[page]}
+            </div>
+            )}
+            <span className="breadcrumb-current" aria-current="page" title={currentLabel}>
+              {currentLabel}
             </span>
           </nav>
           <button
+            ref={searchButton}
             className="workbench-search"
             aria-label="Search workspace"
+            aria-keyshortcuts="Control+K Meta+K"
             onClick={() =>
               document.dispatchEvent(new CustomEvent("open-spotlight"))
             }
           >
-            <Search size={14} />
-            <span>Search <kbd>Ctrl+K</kbd></span>
+            <Search size={16} aria-hidden />
+            <span>Search workspace</span>
+            <kbd aria-hidden>{typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
           </button>
           <div className="workbench-header-actions">
             <button
@@ -219,11 +292,6 @@ export function AppShell() {
             >
               <Sparkles size={19} />
             </button>
-            {active && mode !== "graph" && (
-              <button className="workspace-icon-button workbench-share" title="Share document" aria-label="Share document" onClick={() => setAction("share")}>
-                <Share2 size={19} />
-              </button>
-            )}
             {!layout.navigationIsDrawer && <button
               className="workspace-icon-button workbench-sidebar-toggle"
               aria-label={sidebarOpen ? "Hide navigation" : "Show navigation"}
@@ -248,25 +316,21 @@ export function AppShell() {
                 <PanelRight size={20} />
               </button>
             )}
-            <button className="workspace-icon-button workbench-settings" title="Settings (Alt+S)" aria-label="Settings" onClick={() => document.dispatchEvent(new CustomEvent("open-settings"))}>
+            <button className="workspace-icon-button workbench-settings" title="Settings (Alt+S)" aria-label="Settings" aria-haspopup="dialog"
+              onClick={(event) => document.dispatchEvent(new CustomEvent("open-settings", {
+                detail: { open: true, trigger: event.currentTarget },
+              }))}>
               <Settings size={18} />
             </button>
-            {(!opened.length || layout.navigationIsDrawer) && <CreateMenu iconOnly />}
+            {hasSelectedTab && active && width >= 1000 && (
+              <DocumentActions tab={active} trigger={documentActionsButton} onRename={() => setRenameId(active.id)}
+                onAction={setAction} onClose={() => closeDocument(active.id)} labelled />
+            )}
+            <CreateMenu iconOnly />
           </div>
         </header>
         {opened.length > 0 && (
           <div className="workbench-tabbar">
-            {active && mode !== "graph" && (
-              <button
-                className="workspace-icon-button workbench-pin"
-                aria-label={active.pinned ? "Remove from favourites" : "Add to favourites"}
-                aria-pressed={active.pinned}
-                title={active.pinned ? "Remove from favourites" : "Add to favourites"}
-                onClick={() => useEditorStore.getState().togglePin(active.id)}
-              >
-                <Pin size={16} />
-              </button>
-            )}
             <div
               className="workspace-tabs"
               ref={tabList}
@@ -296,27 +360,52 @@ export function AppShell() {
                   active={hasSelectedTab && tab.id === activeId}
                   tabStop={hasSelectedTab ? tab.id === activeId : index === 0}
                   panelId={panelId}
+                  location={getFolderPath(tab.folderId, folders)}
+                  editing={renameId === tab.id}
+                  onRename={() => setRenameId(tab.id)}
+                  onEndRename={() => setRenameId(null)}
+                  onClose={() => closeDocument(tab.id)}
+                  onCloseOthers={opened.length > 1 ? () => closeOtherDocuments(tab.id) : undefined}
                 />
               ))}
             </div>
-            {!layout.navigationIsDrawer && <button className="workspace-icon-button" aria-label="New tab" title="New tab (Alt+T)" onClick={() => useEditorStore.getState().requestCreateTab()}>
-              <Plus size={16} />
-            </button>}
-            {tabsOverflow && (
+            <div className="workbench-tab-actions">
+            {opened.length > 1 && (tabsOverflow || width < 1000) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button className="workspace-icon-button" aria-label="List open documents" title="Open documents"><ChevronDown size={16} /></button>
+                  <button className="workspace-icon-button workbench-open-tabs" aria-label="List open documents" title="List open documents"><List size={17} /><ChevronDown size={12} /></button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {opened.map((tab) => (
-                    <DropdownMenuItem key={tab.id} onSelect={() => useEditorStore.getState().openTab(tab.id)}>
-                      {tab.title}
-                    </DropdownMenuItem>
-                  ))}
+                <DropdownMenuContent align="end" className="workbench-open-tabs-menu">
+                  <DropdownMenuLabel>Open documents</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={hasSelectedTab ? activeId ?? "" : ""} onValueChange={(id) => useEditorStore.getState().openTab(id)}>
+                  {opened.map((tab) => {
+                    const location = getFolderPath(tab.folderId, folders);
+                    return (
+                      <DropdownMenuRadioItem key={tab.id} value={tab.id} className="open-document-option"
+                        title={location ? `${tab.title} — ${location}` : tab.title}>
+                        <TabFileIcon tab={tab} />
+                        <span><strong>{tab.title}</strong>{location && <small>{location}</small>}</span>
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                  </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {hasSelectedTab && <DocumentActions onInspect={() => { setAiOpen(false); setInspectorOpen(true); }} />}
+            {hasSelectedTab && active && (
+              <>
+                <button className="workspace-icon-button workbench-favourite"
+                  aria-label={active.pinned ? "Remove from favourites" : "Add to favourites"}
+                  aria-pressed={active.pinned}
+                  title={active.pinned ? "Remove from favourites" : "Add to favourites"}
+                  onClick={() => useEditorStore.getState().togglePin(active.id)}>
+                  <Star size={16} />
+                </button>
+                {width < 1000 && <DocumentActions tab={active} trigger={documentActionsButton} onRename={() => setRenameId(active.id)}
+                  onAction={setAction} onClose={() => closeDocument(active.id)} />}
+              </>
+            )}
+            </div>
           </div>
         )}
         <div className="workbench-body">
@@ -356,6 +445,7 @@ export function AppShell() {
       <AiChatPanel docked={layout.aiCanDock} maxWidth={layout.maxAiWidth} zoom={zoom} trigger={aiButton} />
       <Dialog open={showInspector && !layout.inspectorCanDock} onOpenChange={(open) => { if (!open) setInspectorOpen(false); }}>
         <DialogContent
+          placement="edge"
           className="workbench-inspector-dialog"
           showCloseButton={false}
           onCloseAutoFocus={(event) => {
@@ -387,9 +477,13 @@ export function AppShell() {
       />
       <Dialog open={layout.navigationIsDrawer && navigationOpen} onOpenChange={setNavigationOpen}>
         <DialogContent
-          className="workspace-mobile-navigation translate-x-0 translate-y-0"
+          placement="edge"
+          className="workspace-mobile-navigation"
           data-side={sidebarPosition}
           showCloseButton={false}
+          onEscapeKeyDown={(event) => {
+            if (event.target instanceof HTMLElement && event.target.closest(".navigator-folder-form")) event.preventDefault();
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (!document.activeElement || document.activeElement === document.body) navigationButton.current?.focus();
@@ -397,11 +491,13 @@ export function AppShell() {
         >
           <DialogHeader className="sr-only">
             <DialogTitle>Workspace navigation</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="sr-only">
               Browse your files, projects, and folders.
             </DialogDescription>
           </DialogHeader>
           <Navigator
+            fileScope={fileScopes[workspaceId]}
+            onScopeChange={setFileScope}
             onCreateProject={() => {
               setNavigationOpen(false);
               setNewProject(true);
@@ -411,23 +507,26 @@ export function AppShell() {
         </DialogContent>
       </Dialog>
       {action === "share" && (
-        <ShareDialog open onOpenChange={() => setAction(null)} />
-      )}{" "}
+        <ShareDialog open onOpenChange={closeAction} />
+      )}
       {action === "export" && (
-        <ExportDialog open onOpenChange={() => setAction(null)} />
-      )}{" "}
+        <ExportDialog open onOpenChange={closeAction} />
+      )}
       {action === "publish" && (
-        <PublishDialog open onOpenChange={() => setAction(null)} />
+        <PublishDialog open onOpenChange={closeAction} />
       )}
     </div>
   );
 }
-function DocumentTab({ tab, active, tabStop, panelId }: { tab: Tab; active: boolean; tabStop: boolean; panelId?: string }) {
-  const [editing, setEditing] = useState(false),
-    [name, setName] = useState("");
+function DocumentTab({ tab, active, tabStop, panelId, location, editing, onRename, onEndRename, onClose, onCloseOthers }: {
+  tab: Tab; active: boolean; tabStop: boolean; panelId?: string; location: string; editing: boolean;
+  onRename: () => void; onEndRename: () => void; onClose: () => void; onCloseOthers?: () => void;
+}) {
   const tabButton = useRef<HTMLButtonElement>(null);
+  const renameInput = useRef<HTMLInputElement>(null);
+  const menuRename = useRef(false);
   const hideExtensions = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
-  const commit = () => {
+  const commit = (name: string) => {
     const value = name.trim();
     if (value) {
       const extension = {
@@ -441,27 +540,33 @@ function DocumentTab({ tab, active, tabStop, panelId }: { tab: Tab; active: bool
         .getState()
         .renameTab(tab.id, titleWithoutExtension(value) + extension);
     }
-    setEditing(false);
+    onEndRename();
   };
-  const startRename = () => {
-    setName(titleWithoutExtension(tab.title));
-    setEditing(true);
-  };
+  useEffect(() => {
+    if (!editing) return;
+    const frame = requestAnimationFrame(() => {
+      renameInput.current?.focus();
+      renameInput.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editing]);
   return (
+    <ContextMenu>
+    <ContextMenuTrigger asChild>
     <div data-note-type={tab.noteType} className={`workspace-tab${active ? " active" : ""}`}>
       {editing ? (
         <input
-          autoFocus
+          ref={renameInput}
+          data-tab-rename
           id={`document-tab-${tab.id}`}
           aria-label="Rename document"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={commit}
+          defaultValue={titleWithoutExtension(tab.title)}
+          onBlur={(event) => commit(event.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
             e.preventDefault();
-            if (e.key === "Enter") commit();
-            else setEditing(false);
+            if (e.key === "Enter") commit(e.currentTarget.value);
+            else onEndRename();
             requestAnimationFrame(() => tabButton.current?.focus());
           }}
         />
@@ -472,28 +577,52 @@ function DocumentTab({ tab, active, tabStop, panelId }: { tab: Tab; active: bool
           role="tab"
           aria-selected={active}
           aria-controls={active ? panelId : undefined}
-          aria-keyshortcuts="F2"
+          aria-keyshortcuts="F2 Delete"
+          aria-describedby={location ? `document-location-${tab.id}` : undefined}
           tabIndex={tabStop ? 0 : -1}
           onClick={() => useEditorStore.getState().openTab(tab.id)}
-          onDoubleClick={startRename}
+          onDoubleClick={onRename}
           onKeyDown={(event) => {
             if (event.key === "F2") {
               event.preventDefault();
-              startRename();
+              onRename();
+            } else if (event.key === "Delete") {
+              event.preventDefault();
+              onClose();
             }
           }}
-          title={tab.title}
+          title={location ? `${tab.title} — ${location}` : tab.title}
         >
           <TabFileIcon tab={tab} className="file-type-icon" />
           <span>{hideExtensions ? titleWithoutExtension(tab.title) : tab.title}</span>
         </button>
       )}
+      {location && <span id={`document-location-${tab.id}`} className="sr-only">{location}</span>}
       <button
+        className="workspace-tab-close"
         aria-label={`Close ${tab.title}`}
-        onClick={() => useEditorStore.getState().closeTab(tab.id)}
+        title={`Close ${tab.title}`}
+        tabIndex={tabStop ? 0 : -1}
+        onClick={onClose}
       >
         <X size={12} />
       </button>
     </div>
+    </ContextMenuTrigger>
+    <ContextMenuContent aria-label="Document tab actions" onCloseAutoFocus={(event) => {
+      if (!menuRename.current) return;
+      menuRename.current = false;
+      event.preventDefault();
+      onRename();
+    }}>
+      <ContextMenuItem onSelect={() => { menuRename.current = true; }}><Pencil size={15} /> Rename document</ContextMenuItem>
+      <ContextMenuItem variant={tab.pinned ? "destructive" : "default"} onSelect={() => useEditorStore.getState().togglePin(tab.id)}>
+        <Star size={15} /> {tab.pinned ? "Remove from favourites" : "Add to favourites"}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={onClose}><X size={15} /> Close tab</ContextMenuItem>
+      <ContextMenuItem disabled={!onCloseOthers} onSelect={onCloseOthers}><SquareX size={15} /> Close other tabs</ContextMenuItem>
+    </ContextMenuContent>
+    </ContextMenu>
   );
 }

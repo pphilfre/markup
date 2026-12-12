@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, Check, ChevronDown, Circle, Columns3, Copy, Ellipsis, Link2, List, Plus, Search, Settings2, Trash2 } from "lucide-react";
 import { useEditorStore } from "@/lib/store";
 import { isTaskVisible, TASK_PRIORITY_ORDER, TASK_STATUSES, titleWithoutExtension, type BoardColumn, type ProjectBoard, type ProjectTask, type TaskStatus } from "@/lib/projects";
@@ -64,6 +64,7 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
   const [draggedTask, setDraggedTask] = useState<string | null>(null);
   const [draggedColumn, setDraggedColumn] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const filterSearch = useRef<HTMLInputElement>(null);
   const viewKey = `markup-task-view:${workspaceId}:${boardId ?? projectId ?? "all"}`;
   const [view, setView] = useState(() => {
     if (compact || typeof window === "undefined") return initialView;
@@ -95,6 +96,7 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
     a.order - b.order || b.createdAt - a.createdAt,
   );
   const hasFilters = Boolean(filters.query || !showCompleted || filters.priority !== "all" || filters.sort !== "manual");
+  const showTaskSource = !board;
   const openNew = (column?: BoardColumn) => beginTask({
     projectId: board?.projectId ?? projectId ?? null,
     ...(boardId ? { boardId, columnId: column?.id } : { status: column?.status }),
@@ -123,7 +125,7 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
     const lane = tasks.filter((task) => task.id !== taskId &&
       (board ? task.columnId === column.id : task.status === column.status),
     ).sort((a, b) => a.order - b.order || b.createdAt - a.createdAt);
-    moveTask(taskId, lane.map((entry) => entry.id), { columnId: board ? column.id : task.columnId, status: column.status },
+    moveTask(taskId, lane.map((entry) => entry.id), board ? { columnId: column.id } : { status: column.status },
       filters.sort === "manual" ? beforeId : undefined);
     setDraggedTask(null);
     setDropTarget(null);
@@ -136,13 +138,29 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
     <div className={cn("task-workspace", compact && "task-workspace-compact")}>
       {!compact && (
         <div className="task-view-tools">
-          <div className="view-switch" role="group" aria-label="Task view">
-            <button aria-pressed={view === "list"} onClick={() => chooseView("list")}><List size={15} /> List</button>
-            <button aria-pressed={view === "board"} onClick={() => chooseView("board")}><Columns3 size={15} /> Board</button>
+          <div className="task-view-primary">
+            <div className="view-switch" role="group" aria-label="Task view">
+              <button aria-pressed={view === "list"} onClick={() => chooseView("list")}><List size={15} /> List</button>
+              <button aria-pressed={view === "board"} onClick={() => chooseView("board")}><Columns3 size={15} /> Board</button>
+            </div>
+            {board && <div className="task-board-actions">
+              <Button size="sm" onClick={() => openNew()}><Plus size={15} /> Add card</Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button className="workspace-icon-button" title="Board settings" aria-label="Board settings"><Settings2 size={16} /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => updateBoard(board.id, { columns: [
+                    ...columns,
+                    { id: crypto.randomUUID(), title: "New column", color: "#64748b", status: "in-progress", wipLimit: null },
+                  ] })}><Plus size={15} /> Add column</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>}
           </div>
           <label className="workspace-search-field task-filter-search">
             <Search size={15} />
-            <input aria-label="Search tasks" placeholder={board ? "Search cards" : "Search tasks"} value={filters.query}
+            <input ref={filterSearch} aria-label={board ? "Search cards" : "Search tasks"} placeholder={board ? "Search cards" : "Search tasks"} value={filters.query}
               onChange={(event) => setFilters({ ...filters, query: event.target.value })} />
           </label>
           <select aria-label="Filter by priority" className="workspace-select" value={filters.priority}
@@ -161,24 +179,14 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
             <input type="checkbox" checked={showCompleted} onChange={(event) => toggleCompleted(event.target.checked)} />
             Show completed
           </label>
-          <button type="button" className="workspace-text-button task-reset-filters" disabled={!hasFilters}
-            onClick={() => { setFilters(EMPTY_FILTERS); if (board && !showCompleted) updateBoard(board.id, { showCompleted: true }); }}>
+          {hasFilters && <button type="button" className="workspace-text-button task-reset-filters"
+            onClick={() => {
+              setFilters(EMPTY_FILTERS);
+              if (board && !showCompleted) updateBoard(board.id, { showCompleted: true });
+              filterSearch.current?.focus();
+            }}>
             Reset filters
-          </button>
-          {board && <div className="task-board-actions">
-            <Button size="sm" onClick={() => openNew()}><Plus size={15} /> Add card</Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="workspace-icon-button" title="Board settings" aria-label="Board settings"><Settings2 size={16} /></button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => updateBoard(board.id, { columns: [
-                  ...columns,
-                  { id: crypto.randomUUID(), title: "New column", color: "#64748b", status: "in-progress", wipLimit: null },
-                ] })}><Plus size={15} /> Add column</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>}
+          </button>}
         </div>
       )}
       {!board && (
@@ -206,13 +214,13 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
               return (
                 <section key={column.id} className="task-list-group" aria-label={column.title}>
                   <h3 className="task-column-label"><ColumnDot colour={column.color} />{column.title}<span className="workspace-count">{items.length}</span></h3>
-                  {items.map((task) => <TaskRow key={task.id} task={task} showProject={!board && projectId === undefined} />)}
+                  {items.map((task) => <TaskRow key={task.id} task={task} showSource={showTaskSource} />)}
                 </section>
               );
             })}
         </div>
       ) : (
-        <div className="task-board" aria-label="Task columns">
+        <div className="task-board" role="region" aria-label="Task columns" tabIndex={0}>
           {columns.map((column, columnIndex) => {
             const items = filtered.filter((task) => board ? task.columnId === column.id : task.status === column.status);
             const activeCount = tasks.filter((task) => task.columnId === column.id && task.status !== "done").length;
@@ -256,7 +264,7 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
                       setDraggedColumn(column.id);
                     }}
                     onDragEnd={() => { setDraggedColumn(null); setDropTarget(null); }}>{column.title}</h3>
-                  <span className="task-column-count" aria-label={items.length + " visible cards"}>{items.length}</span>
+                  <span className="task-column-count" aria-label={`${items.length} ${board ? "cards" : "tasks"}`}>{items.length}</span>
                   <button className="workspace-icon-button" title={board ? "Add card to " + column.title : "Add task to " + column.title}
                     aria-label={(board ? "Add card to " : "Add task to ") + column.title} onClick={() => openNew(column)}><Plus size={16} /></button>
                   {board && <ColumnSettings board={board} column={column} />}
@@ -279,14 +287,15 @@ export function TaskView({ projectId, boardId, compact = false, initialView = "l
                         <button className="task-card-title" onClick={() => selectTask(task.id)}>{task.title}</button>
                         <TaskCardMenu task={task} />
                       </div>
+                      {showTaskSource && <TaskSource task={task} />}
                       <div className="task-card-meta">
                         <PrioritySelect value={task.priority} label={`Priority for ${task.title}`} onChange={(priority) => updateTask(task.id, { priority })} />
                         {task.dueDate && <DueDate value={task.dueDate} done={task.status === "done"} />}
                       </div>
-                      {!!task.labels.length && <div className="task-card-labels">{task.labels.map((label) => <span key={label}>{label}</span>)}</div>}
+                      {task.labels.some(Boolean) && <div className="task-card-labels">{[...new Set(task.labels.filter(Boolean))].map((label) => <span key={label}>{label}</span>)}</div>}
                     </article>
                   ))}
-                  {!items.length && <p className="task-column-empty">{hasFilters ? "No matching cards" : "No cards yet"}</p>}
+                  {!items.length && <p className="task-column-empty">{hasFilters ? (board ? "No matching cards" : "No matching tasks") : (board ? "No cards yet" : "No tasks yet")}</p>}
                 </div>
               </section>
             );
@@ -314,7 +323,7 @@ function ColumnSettings({ board, column }: { board: ProjectBoard; column: BoardC
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild><button className="workspace-icon-button" title="Column settings" aria-label={`Settings for ${column.title}`}><Ellipsis size={16} /></button></PopoverTrigger>
-      <PopoverContent align="end" className="task-column-settings">
+      <PopoverContent aria-label="Column settings" align="end" className="task-column-settings">
         <form key={column.id + open} onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
@@ -334,7 +343,7 @@ function ColumnSettings({ board, column }: { board: ProjectBoard; column: BoardC
             <select name="status" defaultValue={column.status}>{TASK_STATUSES.map(({ id, label }) => <option value={id} key={id}>{label}</option>)}</select>
           </label>
           <label className="workspace-field">Active-card limit<input name="limit" min={1} type="number" placeholder="No limit" defaultValue={column.wipLimit ?? undefined} /></label>
-          <div className="task-column-setting-actions">
+          <div className="task-column-setting-actions flex-wrap">
             <Button type="button" size="sm" variant="ghost" disabled={index === 0} onClick={() => moveColumn(-1)}>Move left</Button>
             <Button type="button" size="sm" variant="ghost" disabled={index === board.columns.length - 1} onClick={() => moveColumn(1)}>Move right</Button>
             <Button type="submit" size="sm">Save</Button>
@@ -379,18 +388,26 @@ function TaskCardMenu({ task }: { task: ProjectTask }) {
   );
 }
 
-export function TaskRow({ task, onOpen, showProject = false }: { task: ProjectTask; onOpen?: () => void; showProject?: boolean }) {
+function TaskSource({ task }: { task: ProjectTask }) {
+  const project = useEditorStore((state) => task.projectId ? state.projectData.projects[task.projectId] : undefined);
+  const board = useEditorStore((state) => task.boardId ? state.projectData.boards[task.boardId] : undefined);
+  const source = [project?.name, board && titleWithoutExtension(board.title)].filter(Boolean).join(" / ");
+  return source && <span className="task-source" title={source}>{source}</span>;
+}
+
+export function TaskRow({ task, onOpen, showSource = false }: { task: ProjectTask; onOpen?: () => void; showSource?: boolean }) {
   const update = useEditorStore((state) => state.updateTask);
   const select = useEditorStore((state) => state.selectTask);
-  const project = useEditorStore((state) => task.projectId ? state.projectData.projects[task.projectId] : undefined);
   const board = useEditorStore((state) => task.boardId ? state.projectData.boards[task.boardId] : undefined);
   const statuses = board?.columns ?? STATUS_COLUMNS;
   const current = statuses.find((entry) => entry.id === (board ? task.columnId : task.status));
   return (
     <div className={cn("task-row", task.status === "done" && "task-row-done")}>
       <TaskCheck task={task} />
-      <button className="task-row-title" onClick={onOpen ?? (() => select(task.id))}>{task.title}</button>
-      {showProject && project && <span className="task-project-name">{project.name}</span>}
+      <button className="task-row-title" onClick={onOpen ?? (() => select(task.id))}>
+        {task.title}
+        {showSource && <TaskSource task={task} />}
+      </button>
       {task.relatedDocumentIds.length > 0 && <span className="task-link-count" title="Linked documents"><Link2 size={13} />{task.relatedDocumentIds.length}</span>}
       {task.dueDate && <DueDate value={task.dueDate} done={task.status === "done"} />}
       <PrioritySelect label={`Priority for ${task.title}`} value={task.priority} onChange={(priority) => update(task.id, { priority })} />
@@ -437,7 +454,7 @@ export function TaskDrawer() {
         if (!open) close();
       }}
     >
-      <DialogContent className="workspace-task-drawer translate-x-0 translate-y-0" showCloseButton>
+      <DialogContent placement="edge" className="workspace-task-drawer">
         {draft ? <TaskCreation draft={draft} onCreated={(label) => setFeedback({ label })} /> :
           task && <TaskDetails key={task.id} task={task} />}
       </DialogContent>
@@ -490,7 +507,7 @@ function TaskCreation({ draft, onCreated }: { draft: TaskDraft; onCreated: (labe
         <textarea name="description" rows={4} defaultValue={draft.description} />
       </label>
       {!!draft.relatedDocumentIds?.length && <p className="task-source-note"><Link2 size={14} /> Linked to the source note</p>}
-      {error && <p role="alert" className="text-destructive text-sm">This task could not be created. Check that the destination is still available.</p>}
+      {error && <p role="alert" className="text-destructive text-sm">Couldn’t create the task. Check that its destination still exists.</p>}
       <div className="task-create-actions">
         <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
         <Button type="submit" disabled={!title.trim()}>{board ? "Add card" : "Create task"}</Button>
@@ -507,6 +524,7 @@ function TaskDetails({ task }: { task: ProjectTask }) {
   const openTab = useEditorStore((s) => s.openTab);
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description);
+  const [labelDraft, setLabelDraft] = useState<string | null>(null);
   const board = task.boardId ? data.boards[task.boardId] : null;
   const statuses =
     board?.columns.map((column) => ({
@@ -622,27 +640,17 @@ function TaskDetails({ task }: { task: ProjectTask }) {
       <label className="workspace-field">
         Labels
         <input
-          value={task.labels.join(", ")}
+          value={labelDraft ?? task.labels.join(", ")}
           placeholder="design, copy"
-          onChange={(e) =>
-            update(task.id, {
-              labels: e.target.value
-                .split(",")
-                .map((label) => label.trimStart()),
-            })
-          }
-          onBlur={(e) =>
-            update(task.id, {
-              labels: [
-                ...new Set(
-                  e.target.value
-                    .split(",")
-                    .map((label) => label.trim())
-                    .filter(Boolean),
-                ),
-              ],
-            })
-          }
+          onChange={(event) => {
+            const value = event.target.value;
+            setLabelDraft(value);
+            const labels = [...new Set(value.split(",").map((label) => label.trim()).filter(Boolean))];
+            if (labels.length !== task.labels.length || labels.some((label, index) => label !== task.labels[index])) {
+              update(task.id, { labels });
+            }
+          }}
+          onBlur={() => setLabelDraft(null)}
         />
       </label>
       <section className="linked-work">

@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { CalendarDays, ChevronDown, CircleCheck, CheckCheck, Layers, RefreshCw, Tag, X } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, CircleCheck, CheckCheck, Layers, RefreshCw, Tag, X } from "lucide-react";
 import { getTabWorkspaceId, useEditorStore, type Tab } from "@/lib/store";
 import { isTaskVisible, titleWithoutExtension } from "@/lib/projects";
 import { markdownLanguage } from "@codemirror/lang-markdown";
@@ -171,7 +171,7 @@ export function DocumentContext({ onClose, width, onNavigate }: {
           <dt><Layers size={16} />Type</dt><dd><span className="inspector-type">{typeLabel}</span></dd>
         </dl>
         <details className="inspector-manage">
-          <summary>Manage file</summary>
+          <summary><ChevronRight size={14} aria-hidden /> Manage file</summary>
           <label className="workspace-field">
             File name
             <input

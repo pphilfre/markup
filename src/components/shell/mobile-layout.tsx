@@ -620,7 +620,7 @@ function MobileContent() {
   if (viewMode === "whiteboard") {
     return (
       <main className="flex flex-1 flex-col overflow-hidden bg-background mobile-canvas-view">
-        <WhiteboardView />
+        <WhiteboardView key={activeTabId} tabId={activeTabId} />
       </main>
     );
   }
@@ -628,7 +628,7 @@ function MobileContent() {
   if (viewMode === "mindmap") {
     return (
       <main className="flex flex-1 flex-col overflow-hidden bg-background mobile-canvas-view">
-        <MindmapView />
+        <MindmapView key={activeTabId} tabId={activeTabId} />
       </main>
     );
   }

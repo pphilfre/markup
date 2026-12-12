@@ -18,6 +18,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "convex/_generated/**",
+    "public/pdf.worker.min.mjs",
     // Generated native build artifacts:
     "src-tauri/target/**",
   ]),
