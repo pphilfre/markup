@@ -141,6 +141,9 @@ export function Navigator({
             {shortcut && <kbd aria-hidden title={shortcut}>{shortcut.replace("+Shift+", "+⇧")}</kbd>}
           </button>
         ))}
+        <button onClick={() => { onNavigate?.(); document.dispatchEvent(new Event("markup-github")); }}>
+          <GitBranch size={17} aria-hidden/><span>GitHub repositories</span>
+        </button>
       </nav>}
       {!treeOnly && favourites.length > 0 && <details className="navigator-favourites" open>
         <summary><ChevronDown size={14} aria-hidden /> <span>Favourites</span></summary>
@@ -200,6 +203,7 @@ export function Navigator({
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
+              <DropdownMenuItem onSelect={() => { onNavigate?.(); document.dispatchEvent(new Event("markup-github")); }}><GitBranch/> GitHub repositories</DropdownMenuItem>
               <DropdownMenuItem onSelect={onCreateProject}><Folder /> New project</DropdownMenuItem>
               <DropdownMenuSeparator />
               {treeOptions}

@@ -1,6 +1,7 @@
 "use client";
 
 import { AppShell } from "@/components/workspace/app-shell";
+import { RepositoryDialog } from "@/components/shell/repository-dialog";
 import { FirstRunDialog } from "@/components/shell/first-run-dialog";
 import { LinkPicker } from "@/components/editor";
 import { SettingsPanel } from "@/components/shell/settings-panel";
@@ -148,6 +149,7 @@ export function HomeClient() {
       <DesktopDebugNotice />
       <SettingsPanel />
       <FirstRunDialog />
+      <RepositoryDialog />
       <NewFileTemplateDialog />
       <LinkPicker />
       <AppShell />

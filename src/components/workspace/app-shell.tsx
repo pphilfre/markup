@@ -299,7 +299,9 @@ export function AppShell() {
               title="Toggle navigation (Alt+B)"
               onClick={() => useEditorStore.getState().toggleFileTree()}
             >
-              <PanelLeft size={20} />
+              <PanelLeft size={20} style={{ transform: sidebarPosition === "right" ? "scaleX(-1)" : undefined }}>
+                {sidebarOpen && <path d="M4 3h5v18H4Q3 21 3 19V5Q3 3 4 3" stroke="none" fill="currentColor"/>}
+              </PanelLeft>
             </button>}
             {active && mode !== "graph" && (
               <button

@@ -23,7 +23,8 @@ import {
   type AiChatModel,
 } from "@/lib/ai-chat-store";
 import { getTabWorkspaceId, useEditorStore, type Tab } from "@/lib/store";
-import { isFreeAiModelId, MAX_AI_NOTE_LENGTH, readAiNoteProposal } from "@/lib/ai-note-edits";
+import { structuredPatch } from "diff";
+import { planAiNoteEdit, isFreeAiModelId, MAX_AI_NOTE_LENGTH, readAiNoteProposal } from "@/lib/ai-note-edits";
 import { commitAiNoteEdit } from "@/components/editor/ai-note-edit";
 import { MIN_AI_WIDTH } from "@/lib/workbench-layout";
 import { getDesktopToken, isTauri, signIn } from "@/lib/tauri";
@@ -346,7 +347,7 @@ function ChatMessageBubble({
       >
         {isLoading ? (
           <div className="py-1">
-            <p role="status" className="text-xs text-muted-foreground">{message.editTarget ? "Preparing changes…" : "Waiting for model…"}</p>
+            <p role="status" className="model-wait"><span aria-hidden><i/><i/><i/></span>{message.editTarget ? "Preparing changes…" : "Waiting for model…"}</p>
           </div>
         ) : isError ? (
           <div className="flex flex-col gap-1.5 py-0.5">
@@ -428,8 +429,31 @@ function ChatMessageBubble({
   );
 }
 
+function ReviewDiff({ edit }: { edit: NonNullable<AiChatMessage["edit"]> }) {
+  const patch = useMemo(() => {
+    const plan = planAiNoteEdit(edit.base, edit.changes);
+    return plan && structuredPatch(edit.title, edit.title, edit.base, plan.content, "", "", { context: 2, maxEditLength: 1500 });
+  }, [edit]);
+  if (!patch) return edit.changes.map(({before, after}, index) =>
+    <div className="ai-review-diff" key={index}><pre data-change="remove">{before}</pre><pre data-change="add">{after}</pre></div>);
+  return <div className="review-code">{patch.hunks.map((hunk, index) => {
+    let old = hunk.oldStart, next = hunk.newStart;
+    return <div key={index}>
+      <div className="review-range">@@ −{old},{hunk.oldLines} +{next},{hunk.newLines} @@</div>
+      {hunk.lines.map((line, i) => {
+        const add = line.startsWith("+"), remove = line.startsWith("-");
+        if (line.startsWith("\\")) return <small key={i}>{line}</small>;
+        return <div key={i} data-change={add ? "add" : remove ? "remove" : "context"}>
+          <span>{!add && old++}</span><span>{!remove && next++}</span><b>{line[0]}</b><code>{line.slice(1)}</code>
+        </div>;
+      })}
+    </div>;
+  })}</div>;
+}
+
 function AiEditReview({ message, revealNote }: { message: AiChatMessage; revealNote?: () => void }) {
   const edit = message.edit!;
+  const [expanded, setExpanded] = useState(false);
   const activeNoteId = useEditorStore((s) => s.activeTabId);
   const viewMode = useEditorStore((s) => s.viewMode);
   const update = useAiChatStore((s) => s.updateMessage);
@@ -449,16 +473,23 @@ function AiEditReview({ message, revealNote }: { message: AiChatMessage; revealN
       <header><FileText size={15} aria-hidden /><strong title={edit.title}>{edit.title}</strong>
         <span aria-live="polite">{isApplied ? "Applied" : edit.state === "undone" ? "Undone" : "Proposed"}</span>
       </header>
-      <details>
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogContent className="expanded-review sm:max-w-5xl">
+          <DialogTitle className="truncate pr-10">{edit.title}</DialogTitle>
+          <DialogDescription>Removed lines use − and added lines use +. The two gutters show original and proposed line numbers.</DialogDescription>
+          <ReviewDiff edit={edit}/>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {isCurrent && <Button className="justify-self-end" onClick={() => commit(isApplied)}>
+            {isApplied ? "Undo edit" : "Apply to note"}
+          </Button>}
+        </DialogContent>
+      </Dialog>
+      <details open>
         <summary>Review {edit.changes.length} {edit.changes.length === 1 ? "change" : "changes"}</summary>
-        {edit.changes.map(({ before, after }, index) => (
-          <div className="ai-review-diff" key={index}>
-            {before && <pre data-change="remove" aria-label="Before">{before}</pre>}
-            {after && <pre data-change="add" aria-label="After">{after}</pre>}
-          </div>
-        ))}
+        <ReviewDiff edit={edit}/>
       </details>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <button type="button" className="text-xs underline underline-offset-4" onClick={() => setExpanded(true)}>Expand diff</button>
       {isCurrent ? <Button type="button" size="sm" variant={isApplied ? "outline" : "default"} onClick={() => commit(isApplied)}>
         {isApplied ? "Undo edit" : "Apply to note"}
       </Button> : <Button size="sm" variant="outline" onClick={() => useEditorStore.getState().openTab(edit.noteId)}>

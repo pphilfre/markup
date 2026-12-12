@@ -730,7 +730,6 @@ function FileItemQuickActions({
 
   return (
     <div data-file-actions className={cn("flex items-center shrink-0 transition-opacity", mobile ? "opacity-100" : "opacity-0 group-hover:opacity-100")}>
-      {!mobile && (
         <Popover>
           <PopoverTrigger asChild>
             <button
@@ -757,27 +756,24 @@ function FileItemQuickActions({
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-1">
-              <input
-                placeholder="New tag…"
-                aria-label="New tag"
-                className="min-w-0 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    const normalizedTag = (event.target as HTMLInputElement).value.trim().toLowerCase();
-                    if (normalizedTag) {
-                      addTag(tab.id, normalizedTag);
-                      (event.target as HTMLInputElement).value = "";
-                    }
-                  }
-                  event.stopPropagation();
-                }}
-                onClick={(event) => event.stopPropagation()}
+            <form className="flex items-center gap-1" onSubmit={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              const input = event.currentTarget.elements.namedItem("tag") as HTMLInputElement;
+              const name = input.value.trim().toLowerCase();
+              if (name && !tab.tags.includes(name)) addTag(tab.id, name);
+              input.value = "";
+              input.focus();
+            }}>
+              <input name="tag" placeholder="New tag…" aria-label="New tag"
+                className="min-w-0 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }}
               />
-            </div>
+              <button className="rounded bg-primary px-2 py-1.5 text-xs text-primary-foreground">Add</button>
+            </form>
+            <div className="mt-2 flex flex-wrap gap-1 text-xs">{tab.tags.map(tag => <span key={tag}>#{tag}</span>)}</div>
           </PopoverContent>
         </Popover>
-      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -2179,6 +2175,8 @@ function FileTreeRootArea({
 
           {(visibleFoldersByParent.get(null) ?? []).map((folder) => renderFolder(folder, 0))}
 
+          {unpinnedRootTabs.length > 0 && <details open className="unfiled-folder">
+            <summary><ChevronRight size={14}/><FolderIcon size={15}/> Unfiled <small>{unpinnedRootTabs.length}</small></summary>
           {unpinnedRootTabs.map((tab) => (
             <FileItem
               key={tab.id}
@@ -2193,6 +2191,7 @@ function FileTreeRootArea({
             />
           ))}
 
+          </details>}
           {onlineTabs.length === 0 && visibleFolderIds.size === 0 && (
             <p className="file-tree-empty">
               No files yet

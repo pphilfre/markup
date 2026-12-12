@@ -1283,6 +1283,7 @@ function AppearanceSection({
   settings: SettingsType;
   update: (p: Partial<SettingsType>) => void;
 }) {
+  const sidebarVisible = useEditorStore((s) => s.fileTreeOpen);
   const [showCustomColors, setShowCustomColors] = useState(false);
 
   const customColors = settings.customThemeColors ?? {};
@@ -1455,6 +1456,12 @@ function AppearanceSection({
           description="Reduce padding and spacing across the UI"
           checked={settings.compactMode}
           onChange={(v) => update({ compactMode: v })}
+        />
+        <ToggleRow
+          label="Show sidebar"
+          description="Hide the entire desktop sidebar. Restore it with Alt+B or the navigation button."
+          checked={sidebarVisible}
+          onChange={(fileTreeOpen) => useEditorStore.setState({ fileTreeOpen })}
         />
         <ToggleRow
           label="File tree only"

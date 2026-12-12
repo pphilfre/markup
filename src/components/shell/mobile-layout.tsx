@@ -52,6 +52,7 @@ import { MindmapView } from "@/components/shell/mindmap";
 import { KanbanView } from "@/components/shell/kanban";
 import { PdfEditorView } from "@/components/shell/pdf-editor";
 import { NewFileTemplateDialog } from "@/components/shell/new-file-template-dialog";
+import { RepositoryDialog } from "@/components/shell/repository-dialog";
 import { FirstRunDialog } from "@/components/shell/first-run-dialog";
 import { AiChatMobileModal } from "@/components/shell/ai-chat-panel";
 import { TaskDrawer } from "@/components/workspace/task-view";
@@ -721,6 +722,7 @@ export function MobileLayout() {
       <SpotlightSearch />
       <SettingsPanel />
       <FirstRunDialog />
+      <RepositoryDialog />
       <NewFileTemplateDialog />
       <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} />
       <AiChatMobileModal />
