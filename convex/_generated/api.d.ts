@@ -8,7 +8,9 @@
  * @module
  */
 
+import type * as assistantTools from "../assistantTools.js";
 import type * as auth from "../auth.js";
+import type * as http from "../http.js";
 import type * as mindmaps from "../mindmaps.js";
 import type * as pdfFiles from "../pdfFiles.js";
 import type * as sharing from "../sharing.js";
@@ -25,7 +27,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  assistantTools: typeof assistantTools;
   auth: typeof auth;
+  http: typeof http;
   mindmaps: typeof mindmaps;
   pdfFiles: typeof pdfFiles;
   sharing: typeof sharing;
