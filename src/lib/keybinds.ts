@@ -17,7 +17,7 @@ import { isTauri } from "@/lib/tauri";
  * Alt+B  — Toggle file tree sidebar
  * Alt+K  — Open spotlight search (same as Ctrl+K)
  * Alt+S  — Open settings
- * Alt+1…9 — Switch to tab N
+ * Ctrl+Alt+1…9 — Switch to tab N
  * Ctrl+K — Also opens spotlight search
  */
 export function useGlobalKeybinds() {
@@ -165,16 +165,16 @@ export function useGlobalKeybinds() {
         useEditorStore.getState().setZoomLevel(100);
       },
 
-      // Tab switching: Alt+1 through Alt+9
-      "Alt+Digit1": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(0); },
-      "Alt+Digit2": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(1); },
-      "Alt+Digit3": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(2); },
-      "Alt+Digit4": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(3); },
-      "Alt+Digit5": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(4); },
-      "Alt+Digit6": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(5); },
-      "Alt+Digit7": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(6); },
-      "Alt+Digit8": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(7); },
-      "Alt+Digit9": (e: KeyboardEvent) => {
+      // Tab switching: Ctrl+Alt+1 through Ctrl+Alt+9
+      "Control+Alt+Digit1": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(0); },
+      "Control+Alt+Digit2": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(1); },
+      "Control+Alt+Digit3": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(2); },
+      "Control+Alt+Digit4": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(3); },
+      "Control+Alt+Digit5": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(4); },
+      "Control+Alt+Digit6": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(5); },
+      "Control+Alt+Digit7": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(6); },
+      "Control+Alt+Digit8": (e: KeyboardEvent) => { e.preventDefault(); switchToTabIndex(7); },
+      "Control+Alt+Digit9": (e: KeyboardEvent) => {
         e.preventDefault();
         const { tabs, openTabIds, activeProfileId, switchTab } = useEditorStore.getState();
         const visibleOpenTabs = openTabIds

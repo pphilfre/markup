@@ -83,7 +83,7 @@ const KEYBINDS = [
   { key: "Ctrl+I", action: "Italic selected text (CodeMirror)" },
   { key: "Ctrl+= / Ctrl+-", action: "Zoom in desktop app (browser zoom on web)" },
   { key: "Tab bar +/-", action: "Zoom in or out from toolbar" },
-  { key: "Alt+1..9", action: "Switch tabs by index" },
+  { key: "Ctrl+Alt+1..9", action: "Switch tabs by index" },
   { key: "Alt + Right Click", action: "Open editor context menu" },
   { key: "Right Click", action: "Native menu with spell suggestions" },
 ];

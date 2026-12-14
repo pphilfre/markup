@@ -1,5 +1,6 @@
 "use client";
 
+import { AccountTools } from "../account-tools";
 import { useId, useRef, useState } from "react";
 import {
   Check, ChevronDown, ChevronRight, Clock3, FileText, FileType, Folder, FolderOpen, FolderPlus,
@@ -24,7 +25,38 @@ const mainDestinations = [
   { page: "recent", label: "Recent", Icon: Clock3, shortcut: "Alt+Shift+2" },
   { page: "tasks", label: "Tasks", Icon: SquareCheck, shortcut: "Alt+Shift+3" },
   { page: "unfiled", label: "Inbox", Icon: Inbox, shortcut: null },
+  { page: "github", label: "GitHub repositories", Icon: GitBranch, shortcut: null },
 ] as const;
+
+function useDestinations() {
+  const order = useEditorStore(s => s.settings.sidebarOrder);
+  return [...mainDestinations].sort((a,b) => {
+    const rank = (page: string) => order?.includes(page) ? order.indexOf(page) : mainDestinations.length;
+    return rank(a.page) - rank(b.page);
+  });
+}
+
+export function SidebarPreferences() {
+  const items = useDestinations();
+  const hidden = useEditorStore(s => s.settings.hiddenDestinations) ?? [];
+  const update = useEditorStore(s => s.updateSettings);
+  function move(index: number, delta: number) {
+    const next = items.map(item => item.page);
+    next.splice(index + delta, 0, ...next.splice(index, 1));
+    update({sidebarOrder: next});
+  }
+  return <fieldset className="grid gap-1 py-3 text-sm">
+    <legend>Sidebar shortcuts</legend>
+    {items.map(({page,label,Icon},index) => <div key={page} className="flex items-center gap-2">
+      <label className="flex flex-1 items-center gap-2"><input type="checkbox" checked={!hidden.includes(page)}
+        onChange={e => update({hiddenDestinations: e.target.checked ? hidden.filter(x => x !== page) : [...hidden,page]})}/>
+        <Icon size={15}/>{label}</label>
+      <button className="workspace-icon-button" aria-label={"Move "+label+" up"} disabled={!index} onClick={() => move(index,-1)}>↑</button>
+      <button className="workspace-icon-button" aria-label={"Move "+label+" down"} disabled={index === items.length-1} onClick={() => move(index,1)}>↓</button>
+    </div>)}
+    <button className="workspace-text-button justify-self-start" onClick={() => update({sidebarOrder:[],hiddenDestinations:[]})}>Restore defaults</button>
+  </fieldset>;
+}
 
 const fileTypes = [
   { type: "whiteboard", label: "Whiteboard", Icon: PenTool },
@@ -44,6 +76,8 @@ export function Navigator({
   fileScope?: string;
   onScopeChange: (projectId: string) => void;
 }) {
+  const destinations = useDestinations();
+  const hidden = useEditorStore(s => s.settings.hiddenDestinations);
   const data = useEditorStore((s) => s.projectData);
   const tabs = useEditorStore((s) => s.tabs);
   const workspaceId = useEditorStore((s) => s.activeProfileId);
@@ -103,7 +137,7 @@ export function Navigator({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button ref={accountButton} className="navigator-account" aria-label="Account menu" title={accountName}>
-                  <span aria-hidden>{initials}</span>
+                  <span aria-hidden><AccountTools fallback={initials}/></span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -133,7 +167,7 @@ export function Navigator({
       <div className="navigator-space-switcher"><ProfileSelector onWorkspaceChanged={onNavigate} /></div>
       <div className="navigator-scroll">
       {!treeOnly && <nav className="navigator-destinations" aria-label="Main destinations">
-        {mainDestinations.map(({ page, label, Icon, shortcut }) => (
+        {destinations.filter(item => !hidden?.includes(item.page)).map(({ page, label, Icon, shortcut }) => (
           <button key={page} aria-keyshortcuts={shortcut ?? undefined} onClick={() => go(page)} aria-current={!activeTabId && mode !== "graph" && navigation.page === page ? "page" : undefined}>
             <Icon size={17} aria-hidden />
             <span>{label}</span>
@@ -141,9 +175,7 @@ export function Navigator({
             {shortcut && <kbd aria-hidden title={shortcut}>{shortcut.replace("+Shift+", "+⇧")}</kbd>}
           </button>
         ))}
-        <button onClick={() => { onNavigate?.(); document.dispatchEvent(new Event("markup-github")); }}>
-          <GitBranch size={17} aria-hidden/><span>GitHub repositories</span>
-        </button>
+
       </nav>}
       {!treeOnly && favourites.length > 0 && <details className="navigator-favourites" open>
         <summary><ChevronDown size={14} aria-hidden /> <span>Favourites</span></summary>
@@ -203,7 +235,7 @@ export function Navigator({
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-              <DropdownMenuItem onSelect={() => { onNavigate?.(); document.dispatchEvent(new Event("markup-github")); }}><GitBranch/> GitHub repositories</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { go("github"); }}><GitBranch/> GitHub repositories</DropdownMenuItem>
               <DropdownMenuItem onSelect={onCreateProject}><Folder /> New project</DropdownMenuItem>
               <DropdownMenuSeparator />
               {treeOptions}

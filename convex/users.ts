@@ -92,3 +92,24 @@ export const upsert = mutation({
     return userDocId;
   },
 });
+
+export const setAvatar = mutation({
+  args: { avatar: v.string() },
+  handler: async (ctx, {avatar}) => {
+    const {subject} = await requireUser(ctx);
+    if (avatar && (avatar.length > 64000 || !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(avatar))) throw new Error("Invalid image");
+    const user = await ctx.db.query("users").withIndex("by_workos_id", q => q.eq("workosId", subject)).unique();
+    if (!user) throw new Error("Missing profile");
+    await ctx.db.patch(user._id, {avatar: avatar || undefined});
+  },
+});
+
+export const configureMcp = mutation({
+  args: { workspace: v.string(), read: v.boolean(), write: v.boolean(), graph: v.boolean(), link: v.boolean(), profile: v.boolean() },
+  handler: async (ctx, permissions) => {
+    const {subject} = await requireUser(ctx);
+    const user = await ctx.db.query("users").withIndex("by_workos_id", q => q.eq("workosId", subject)).unique();
+    if (!user) throw new Error("Missing profile");
+    await ctx.db.patch(user._id, {mcp: permissions});
+  },
+});

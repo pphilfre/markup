@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccountTools } from "../account-tools";
 import { useDbMutation, useDbQuery } from "@/lib/db-hooks";
 import { useAuthState } from "@/components/convex-client-provider";
 import { signIn } from "@/lib/tauri";
@@ -124,6 +125,11 @@ export function PublishDialog({ open, onOpenChange, tabId }: PublishDialogProps)
         </DialogHeader>
         {isAuthenticated && (
           <div className="workflow-dialog-body popup-form">
+            <div className="flex items-center gap-3 border-b pb-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted"><AccountTools/></span>
+              <div className="min-w-0"><strong className="block truncate">{tab?.title}</strong>
+              <small>{existingSite ? "Published · Update the public copy" : "Public page"} · {user?.firstName || "Your account"}</small></div>
+            </div>
             <div className="popup-field">
               <Label htmlFor="site-slug">Site URL</Label>
               <div className="popup-file-name">

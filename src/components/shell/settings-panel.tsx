@@ -1,4 +1,6 @@
 "use client";
+import { AccountTools } from "../account-tools";
+import { SidebarPreferences } from "../workspace/navigator";
 
 import { useState, useEffect, useRef, useCallback, useId, useMemo } from "react";
 import {
@@ -445,6 +447,7 @@ function UserSection({ initialTab }: { initialTab?: "profile" | "sessions" | "se
         ))}
       </div>
 
+      {widgetTab === "profile" && <AccountTools settings/>}
       {credentials ? (
         <WorkOsWidgets
           apiHostname={widgetOrigin.hostname}
@@ -1463,6 +1466,7 @@ function AppearanceSection({
           checked={sidebarVisible}
           onChange={(fileTreeOpen) => useEditorStore.setState({ fileTreeOpen })}
         />
+        <SidebarPreferences />
         <ToggleRow
           label="File tree only"
           description="Hide the account, workspace switcher, and main destinations. You can also change this in the file tree menu."
@@ -1477,7 +1481,7 @@ function AppearanceSection({
         />
         <ToggleRow
           label="Show file extensions"
-          description="Display .md extensions in the file tree"
+          description="Display extensions for every file type"
           checked={settings.showFileExtensions && !settings.hideMdExtensions}
           onChange={(v) => update({ showFileExtensions: v, hideMdExtensions: !v })}
         />

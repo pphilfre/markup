@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export type SyncStatus = "idle" | "syncing" | "synced" | "error" | "offline" | "disabled";
+export type SyncStatus = "idle" | "pending" | "syncing" | "synced" | "error" | "offline" | "disabled";
 
 interface SyncState {
   status: SyncStatus;

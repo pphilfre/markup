@@ -1143,6 +1143,7 @@ export function SpotlightSearch() {
   const folders = useEditorStore((s) => s.folders);
   const switchTab = useEditorStore((s) => s.switchTab);
   const features = useFeatures();
+  const suffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   const data = useEditorStore((s) => s.projectData);
   const workspaceFeatures = useMemo<Feature[]>(
     () => [
@@ -1468,7 +1469,7 @@ export function SpotlightSearch() {
                       className={cls}
                     >
                       <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{item.tab.title}</span>
+                      <span className="truncate">{suffix ? item.tab.title : titleWithoutExtension(item.tab.title)}</span>
                       {location && (
                         <span className="spotlight-location" title={location}>
                           {location}
@@ -1522,7 +1523,7 @@ export function SpotlightSearch() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-medium truncate">
-                            {item.match.tabTitle}
+                            {suffix ? item.match.tabTitle : titleWithoutExtension(item.match.tabTitle)}
                           </span>
                           <span className="text-xs text-muted-foreground">
                             Line {item.match.lineNumber}

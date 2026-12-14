@@ -14,6 +14,9 @@ import { useLayoutSize } from "@/lib/use-layout-size";
 import { getSplitLayout } from "@/lib/workbench-layout";
 import { Link2 } from "lucide-react";
 
+type Anchor = {editor:number; preview:number};
+const scrollMaps = new WeakMap<HTMLElement, {doc:object; editorMax:number; previewMax:number; anchors:Anchor[]}>();
+
 function syncMarkdownScroll(preview: HTMLElement, origin: "editor" | "preview") {
   const view = useEditorStore.getState().editorView;
   if (!view || view.scrollDOM.clientHeight === 0) return;
@@ -21,20 +24,28 @@ function syncMarkdownScroll(preview: HTMLElement, origin: "editor" | "preview") 
   const editorMax = editor.scrollHeight - editor.clientHeight;
   const previewMax = preview.scrollHeight - preview.clientHeight;
   if (editorMax <= 0 || previewMax <= 0) return;
-  const viewportTop = preview.getBoundingClientRect().top;
-  const anchors = [{ editor: 0, preview: 0 }];
-  for (const block of preview.querySelectorAll<HTMLElement>("article > [data-source-line]")) {
-    const line = Number(block.dataset.sourceLine);
-    if (line <= 1 || line > view.state.doc.lines) continue;
-    const sourceTop = view.lineBlockAt(view.state.doc.line(line).from).top + view.documentPadding.top;
-    const scale = preview.getBoundingClientRect().height / preview.offsetHeight || 1;
-    const renderedTop = (block.getBoundingClientRect().top - viewportTop) / scale + preview.scrollTop;
-    const last = anchors[anchors.length - 1];
-    if (sourceTop > last.editor && renderedTop > last.preview && sourceTop < editorMax && renderedTop < previewMax) {
-      anchors.push({ editor: sourceTop, preview: renderedTop });
+  const cached = scrollMaps.get(preview);
+  let anchors: Anchor[];
+  if (cached && cached.doc === view.state.doc && cached.editorMax === editorMax && cached.previewMax === previewMax) {
+    anchors = cached.anchors;
+  } else {
+    const rect = preview.getBoundingClientRect();
+    const scale = rect.height / preview.offsetHeight || 1;
+    const inset = Number.parseFloat(getComputedStyle(editor).paddingTop) || 0;
+    anchors = [{editor:0,preview:0}];
+    for (const block of preview.querySelectorAll<HTMLElement>("article > [data-source-line]")) {
+      const line = Number(block.dataset.sourceLine);
+      if (!Number.isInteger(line) || line <= 1 || line > view.state.doc.lines) continue;
+      const sourceTop = view.lineBlockAt(view.state.doc.line(line).from).top + view.documentPadding.top + inset - 24;
+      const renderedTop = (block.getBoundingClientRect().top - rect.top) / scale + preview.scrollTop - 24;
+      const last = anchors[anchors.length - 1];
+      if (sourceTop > last.editor && renderedTop > last.preview && sourceTop < editorMax && renderedTop < previewMax) {
+        anchors.push({ editor: sourceTop, preview: renderedTop });
+      }
     }
+    anchors.push({editor:editorMax,preview:previewMax});
+    scrollMaps.set(preview,{doc:view.state.doc,editorMax,previewMax,anchors});
   }
-  anchors.push({ editor: editorMax, preview: previewMax });
   const scrollTop = origin === "editor" ? editor.scrollTop : preview.scrollTop;
   const destination = origin === "editor" ? "preview" : "editor";
   const index = anchors.findIndex((anchor) => anchor[origin] >= scrollTop);
@@ -57,31 +68,44 @@ function MarkdownSplit({ style }: { style: CSSProperties }) {
   const ratio = Math.max(minimum, Math.min(maximum, previewRatio ?? Math.round(splitRatio * 100)));
   const length = stacked ? height : width;
 
-  // Synced scroll state — shared between editor and preview
-  const scrollingRef = useRef<"editor" | "preview" | null>(null);
-  const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const onEditorScroll = useCallback(() => {
-    if (!syncScroll || scrollingRef.current === "preview") return;
-    scrollingRef.current = "editor";
-    if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
-    scrollTimeoutRef.current = setTimeout(() => { scrollingRef.current = null; }, 100);
-    const previewEl = container.current?.querySelector<HTMLElement>("#sync-preview");
-    if (previewEl) syncMarkdownScroll(previewEl, "editor");
-  }, [container, syncScroll]);
-
-  const onPreviewScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    if (!syncScroll || scrollingRef.current === "editor") return;
-    scrollingRef.current = "preview";
-    if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
-    scrollTimeoutRef.current = setTimeout(() => { scrollingRef.current = null; }, 100);
-    syncMarkdownScroll(e.currentTarget, "preview");
-  }, [syncScroll]);
-
-  useEffect(() => () => {
-    if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
-  }, []);
-
+  const expected = useRef(new WeakMap<HTMLElement, number>());
+  const frame = useRef(0);
+  const align = useCallback((origin: "editor" | "preview", force = false) => {
+    if (!syncScroll) return;
+    const editor = useEditorStore.getState().editorView?.scrollDOM;
+    const preview = container.current?.querySelector<HTMLElement>("#sync-preview");
+    if (!editor || !preview) return;
+    const [source,target] = origin === "editor" ? [editor,preview] : [preview,editor];
+    const position = expected.current.get(source);
+    expected.current.delete(source);
+    if (!force && position !== undefined && Math.abs(source.scrollTop-position)<1) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      if (!source.isConnected || !target.isConnected) return;
+      if (force) scrollMaps.delete(preview);
+      syncMarkdownScroll(preview, origin);
+      expected.current.set(target,target.scrollTop);
+    });
+  }, [container,syncScroll]);
+  const onEditorScroll = useCallback(() => align("editor"),[align]);
+  const onPreviewScroll = useCallback(() => align("preview"),[align]);
+  const content = useEditorStore(s => s.tabs.find(t=>t.id===s.activeTabId)?.content);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      const pane = container.current;
+      const scroller = pane?.querySelector<HTMLElement>(".cm-scroller");
+      if (pane && scroller && sheet) {
+        scroller.style.setProperty("--split-tail", Math.max(40,scroller.clientHeight - 90) + "px");
+        const preview = sheet.parentElement;
+        preview?.style.setProperty("--split-tail", Math.max(40,preview.clientHeight - 90) + "px");
+      }
+      align("editor",true);
+    });
+    const sheet = container.current?.querySelector("#sync-preview article");
+    if (sheet) observer.observe(sheet);
+    align("editor",true);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame.current); };
+  },[content,container,align,width,height,ratio]);
   const tracks = `minmax(0, ${ratio}fr) 6px minmax(0, ${100 - ratio}fr)`;
   return (
     <main
@@ -92,7 +116,7 @@ function MarkdownSplit({ style }: { style: CSSProperties }) {
     >
       <SelectionToolbar />
       <div className="markdown-split-source">
-        <div className="markdown-pane-header"><span>Source</span></div>
+        <div className="markdown-pane-header"><span>Markdown</span><button className="split-reset" title="Make both panes equal" onClick={() => { setPreviewRatio(null); useEditorStore.getState().updateSettings({splitRatio:0.5}); }}>Equal panes</button></div>
         <MarkdownEditor onScroll={onEditorScroll} />
       </div>
       <PaneResizeHandle
@@ -108,9 +132,17 @@ function MarkdownSplit({ style }: { style: CSSProperties }) {
         onPreview={setPreviewRatio}
         onCommit={(next) => useEditorStore.getState().updateSettings({ splitRatio: next / 100 })}
       />
-      <div className="markdown-split-preview">
+      <div className="markdown-split-preview" onDoubleClick={event => {
+        if (!(event.target instanceof Element) || event.target.closest("a,button,input,textarea")) return;
+        const block = event.target.closest<HTMLElement>("article > [data-source-line]");
+        const line = Number(block?.dataset.sourceLine);
+        const view = useEditorStore.getState().editorView;
+        if (!view || !Number.isInteger(line) || line < 1 || line > view.state.doc.lines) return;
+        view.dispatch({selection:{anchor:view.state.doc.line(line).from},scrollIntoView:true});
+        view.focus();
+      }}>
         <div className="markdown-pane-header">
-          <span>Preview</span>
+          <span title="Double-click a paragraph to edit its Markdown">Preview</span>
           <button
             type="button"
             className="markdown-scroll-sync"
@@ -118,14 +150,10 @@ function MarkdownSplit({ style }: { style: CSSProperties }) {
             aria-pressed={syncScroll}
             title={syncScroll ? "Scroll source and preview separately" : "Sync source and preview scrolling"}
             onClick={() => {
-              if (!syncScroll) {
-                const preview = container.current?.querySelector<HTMLElement>("#sync-preview");
-                if (preview) syncMarkdownScroll(preview, "editor");
-              }
               setSyncScroll(!syncScroll);
             }}
           >
-            <Link2 size={15} aria-hidden />
+            <Link2 size={15} aria-hidden />{syncScroll ? "Linked" : "Link scroll"}
           </button>
         </div>
         <MarkdownPreview id="sync-preview" onScroll={onPreviewScroll} split />

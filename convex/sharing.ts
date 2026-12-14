@@ -44,7 +44,8 @@ export const getByShareId = query({
     if (!note || !(await canAccessShare(ctx.auth, note))) return null;
 
     // Owner-only sharing settings are available through the owner queries.
-    return { ...note, allowedUsers: [] };
+    const author = await ctx.db.query("users").withIndex("by_workos_id", q => q.eq("workosId", note.ownerUserId)).unique();
+    return { ...note, ...(author?.avatar && {avatar:author.avatar}), allowedUsers: [] };
   },
 });
 

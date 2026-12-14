@@ -11,11 +11,12 @@ import { Button } from "@/components/ui/button";
 import { useSyncState } from "@/lib/sync-state";
 
 function DocumentLink({ tab, excerpt, onClick }: { tab: Tab; excerpt?: string; onClick: () => void }) {
+  const showSuffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   return (
     <button data-note-type={tab.noteType} className="inspector-link inspector-document-link" onClick={onClick}>
       <TabFileIcon tab={tab} className="file-type-icon" />
       <span>
-        <span className="inspector-document-title">{tab.title}</span>
+        <span className="inspector-document-title">{showSuffix ? tab.title : titleWithoutExtension(tab.title)}</span>
         {excerpt && <small title={excerpt}>{excerpt}</small>}
       </span>
     </button>
@@ -167,7 +168,7 @@ export function DocumentContext({ onClose, width, onNavigate }: {
           <dt><RefreshCw size={16} />Sync</dt>
           <dd>{tab.origin === "local" || (sync.status === "idle" || sync.status === "disabled") ? "Local" :
             sync.status === "synced" ? <span className="inspector-synced"><CircleCheck size={15} />Synced</span> :
-            sync.status === "syncing" ? "Syncing..." : sync.status === "offline" ? "Offline" : "Needs attention"}</dd>
+            sync.status === "pending" ? "Waiting to sync" : sync.status === "syncing" ? "Syncing..." : sync.status === "offline" ? "Offline" : "Needs attention"}</dd>
           <dt><Layers size={16} />Type</dt><dd><span className="inspector-type">{typeLabel}</span></dd>
         </dl>
         <details className="inspector-manage">

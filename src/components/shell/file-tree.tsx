@@ -168,17 +168,7 @@ export function TabFileIcon({ tab, className }: { tab: Tab; className?: string }
 
 /** Get a display-friendly tab title, optionally hiding supported extensions. */
 function getDisplayTabName(tab: Tab, hideMd: boolean): string {
-  const hasSupportedExtension = tab.title.endsWith(".md")
-    || tab.title.endsWith(".canvas")
-    || tab.title.endsWith(".mindmap")
-    || tab.title.endsWith(".kanban")
-    || tab.title.endsWith(".pdf");
-
-  if (!hideMd || !hasSupportedExtension) {
-    return tab.title;
-  }
-
-  return tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/, "");
+  return hideMd ? tab.title.replace(/\.(md|markdown|canvas|mindmap|kanban|pdf)$/i, "") : tab.title;
 }
 
 /** Map note type to its canonical file extension. */
@@ -241,78 +231,46 @@ function InlineRename({
   );
 }
 
-// ── Color picker popover ──────────────────────────────────────────────────
-function ColorPicker({
-  current,
-  onPick,
-  children,
-  modal,
-}: {
-  current: string;
-  onPick: (color: string) => void;
-  children: React.ReactNode;
-  modal?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <Popover open={open} onOpenChange={setOpen} modal={modal}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent aria-label="Folder color" align="start" className="w-auto p-2">
-        <div className="grid grid-cols-5 gap-1.5">
-          {FOLDER_PALETTE.map((c) => (
-            <button
-              key={c}
-              aria-label={"Folder color " + c}
-              aria-pressed={current === c}
-              onClick={() => {
-                onPick(c);
-                setOpen(false);
-              }}
-              className={cn(
-                "h-5 w-5 rounded-full border-2 transition-transform hover:scale-110",
-                current === c ? "border-foreground" : "border-transparent"
-              )}
-              style={{ background: c }}
-            />
-          ))}
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
+// Open independently of the context menu so Radix releases its focus lock first.
+export function openAppearance(id: string) {
+  requestAnimationFrame(() => document.dispatchEvent(new CustomEvent("file-appearance", {detail: id})));
 }
 
-// ── Icon picker popover ───────────────────────────────────────────────────
-function IconPickerPopover({
-  tab,
-  children,
-}: {
-  tab: Tab;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
+export function FileAppearance() {
+  const [id, select] = useState<string | null>(null);
+  const tab = useEditorStore(s => s.tabs.find(t => t.id === id));
+  const folder = useEditorStore(s => s.folders.find(f => f.id === id));
+  useEffect(() => {
+    const show = (event: Event) => select((event as CustomEvent<string>).detail);
+    document.addEventListener("file-appearance", show);
+    return () => document.removeEventListener("file-appearance", show);
+  }, []);
   const [search, setSearch] = useState("");
   const setTabIcon = useEditorStore((s) => s.setTabIcon);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (open) setTimeout(() => searchRef.current?.focus(), 50);
-  }, [open]);
-
+  const close = () => { select(null); setSearch(""); };
+  if (folder) return <Dialog open onOpenChange={close}><DialogContent className="sm:max-w-xs">
+    <DialogTitle>Folder colour</DialogTitle><DialogDescription>{folder.name}</DialogDescription>
+    <div className="grid grid-cols-5 gap-3">{FOLDER_PALETTE.map(color =>
+      <button key={color} aria-label={color} aria-pressed={folder.color === color} style={{background: color}}
+        className="size-9 rounded-full border aria-pressed:ring-2 ring-offset-2 ring-foreground"
+        onClick={() => { useEditorStore.getState().colorFolder(folder.id, color); close(); }}/>)}</div>
+    </DialogContent></Dialog>;
+  if (!tab) return null;
   const filtered = search
     ? ICON_CHOICES.filter((name) => name.toLowerCase().includes(search.toLowerCase()))
     : ICON_CHOICES;
 
   return (
-    <Popover open={open} onOpenChange={(v) => { setOpen(v); if (!v) setSearch(""); }} modal>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent aria-label="Change icon" align="start" className="w-64 p-2" onPointerDownOutside={(e) => e.preventDefault()}>
-        <div className="space-y-2">
+    <Dialog open onOpenChange={close}>
+      <DialogContent onOpenAutoFocus={event => { if (navigator.maxTouchPoints) event.preventDefault(); }} className="sm:max-w-md">
+        <DialogTitle className="flex items-center gap-3"><TabFileIcon tab={tab} className="size-6"/> File icon</DialogTitle>
+        <DialogDescription className="truncate">{tab.title}</DialogDescription>
+        <div className="space-y-4">
           {/* Search */}
           <div className="relative">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
             <input
-              ref={searchRef}
+              aria-label="Search icons"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search icons…"
@@ -328,7 +286,7 @@ function IconPickerPopover({
                 aria-pressed={tab.iconColor === c}
                 onClick={() => setTabIcon(tab.id, tab.customIcon, c)}
                 className={cn(
-                  "h-4 w-4 rounded-full border-2 transition-transform hover:scale-110",
+                  "size-6 rounded-full border-2 transition-transform hover:scale-110",
                   tab.iconColor === c ? "border-foreground" : "border-transparent"
                 )}
                 style={{ background: c }}
@@ -345,7 +303,7 @@ function IconPickerPopover({
             )}
           </div>
           {/* Icon grid */}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 max-h-40 overflow-y-auto">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(42px,1fr))] gap-1 max-h-[36dvh] overflow-y-auto">
             {filtered.map((name) => {
               const Icon = getLucideIcon(name);
               if (!Icon) return null;
@@ -354,16 +312,15 @@ function IconPickerPopover({
                   key={name}
                   onClick={() => {
                     setTabIcon(tab.id, name, tab.iconColor);
-                    setOpen(false);
-                    setSearch("");
+                    close();
                   }}
-                  title={name}
+                  title={name} aria-label={name} aria-pressed={tab.customIcon === name} style={{color:tab.iconColor}}
                   className={cn(
-                    "h-7 w-7 rounded-md flex items-center justify-center hover:bg-muted transition-colors",
+                    "h-11 rounded-lg flex items-center justify-center hover:bg-muted transition-colors",
                     tab.customIcon === name && "bg-accent text-accent-foreground"
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="size-5" />
                 </button>
               );
             })}
@@ -376,7 +333,7 @@ function IconPickerPopover({
             <button
               onClick={() => {
                 setTabIcon(tab.id);
-                setOpen(false);
+                close();
               }}
               className="text-[10px] text-muted-foreground hover:text-foreground transition-colors"
             >
@@ -384,8 +341,8 @@ function IconPickerPopover({
             </button>
           )}
         </div>
-      </PopoverContent>
-    </Popover>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -400,7 +357,6 @@ function FolderHeaderButton({
   onDragStart,
   onDragOver,
   onDrop,
-  onColorPick,
   onRenameCommit,
   onRenameCancel,
 }: {
@@ -414,7 +370,6 @@ function FolderHeaderButton({
   onDragStart: (event: React.DragEvent) => void;
   onDragOver: (event: React.DragEvent) => void;
   onDrop: (event: React.DragEvent) => void;
-  onColorPick: (color: string) => void;
   onRenameCommit: (nextName: string) => void;
   onRenameCancel: () => void;
 }) {
@@ -441,11 +396,10 @@ function FolderHeaderButton({
         ) : (
           <ChevronRight className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3 w-3")} />
         )}
-        <ColorPicker current={folder.color} onPick={onColorPick}>
-          <span className="shrink-0 cursor-pointer" style={{ color: folder.color }} onClick={(event) => event.stopPropagation()}>
-            {expanded ? <FolderOpen size={15} /> : <FolderIcon size={15} />}
-          </span>
-        </ColorPicker>
+        <span className="shrink-0 cursor-pointer" title="Change folder colour" style={{ color: folder.color }}
+          onClick={(event) => { event.stopPropagation(); openAppearance(folder.id); }}>
+          {expanded ? <FolderOpen size={15} /> : <FolderIcon size={15} />}
+        </span>
         {renaming ? (
           <InlineRename
             initial={folder.name}
@@ -453,7 +407,7 @@ function FolderHeaderButton({
             onCancel={onRenameCancel}
           />
         ) : (
-          <span className="truncate">{folder.name}</span>
+          <span className="truncate" style={{color:folder.color}}>{folder.name}</span>
         )}
         {folderTabCount > 0 && <span className="folder-file-count ml-auto text-xs text-muted-foreground" aria-hidden>{folderTabCount}</span>}
       </button>
@@ -501,7 +455,6 @@ function FolderItem({
 }) {
   const [renaming, setRenaming] = useState(false);
   const renameFolder = useEditorStore((s) => s.renameFolder);
-  const colorFolder = useEditorStore((s) => s.colorFolder);
   const deleteFolder = useEditorStore((s) => s.deleteFolder);
   const createFolder = useEditorStore((s) => s.createFolder);
   const createDocument = useEditorStore((s) => s.createProjectDocument);
@@ -608,7 +561,6 @@ function FolderItem({
           onDragStart={onFolderDragStart}
           onDragOver={onDragOver}
           onDrop={onDrop}
-          onColorPick={(color) => colorFolder(folder.id, color)}
           onRenameCommit={onFolderRenameCommit}
           onRenameCancel={() => setRenaming(false)}
         />
@@ -640,9 +592,7 @@ function FolderItem({
           <ContextMenuItem onClick={() => setRenaming(true)}>
             <Pencil className="mr-2 h-3.5 w-3.5" /> Rename
           </ContextMenuItem>
-          <ColorPicker current={folder.color} onPick={(color) => colorFolder(folder.id, color)} modal>
-            <ContextMenuItem onSelect={(event) => event.preventDefault()}><Palette /> Folder color</ContextMenuItem>
-          </ColorPicker>
+          <ContextMenuItem onSelect={() => openAppearance(folder.id)}><Palette /> Folder colour</ContextMenuItem>
           <ContextMenuItem onClick={exportFolder}>
             <Download className="mr-2 h-3.5 w-3.5" /> Download all
           </ContextMenuItem>
@@ -909,9 +859,7 @@ function FileItemContextPanel({
     <ContextMenuContent aria-label={tab.title + " actions"}>
       <ContextMenuItem variant={tab.pinned ? "destructive" : "default"} onSelect={() => togglePin(tab.id)}><PinToggleMenuLabel pinned={tab.pinned} /></ContextMenuItem>
       <ContextMenuItem onSelect={onStartRename}><Pencil /> Rename</ContextMenuItem>
-      <IconPickerPopover tab={tab}>
-        <ContextMenuItem onSelect={(event) => event.preventDefault()}><Palette /> Change icon</ContextMenuItem>
-      </IconPickerPopover>
+      <ContextMenuItem onSelect={() => openAppearance(tab.id)}><Palette /> Change icon</ContextMenuItem>
       <ContextMenuSub>
         <ContextMenuSubTrigger disabled={profiles.every((profile) => profile.id === currentWorkspaceId)}>
           <User /> Move to workspace
@@ -1229,6 +1177,7 @@ function toWorkspaceSettingsPartial(draft: WorkspaceDraft): Partial<WorkspaceSet
     spellCheck: draft.spellCheck,
     fileTreeOnly: draft.fileTreeOnly,
     showFileExtensions: draft.showFileExtensions,
+    hideMdExtensions: !draft.showFileExtensions,
   };
 }
 

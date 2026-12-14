@@ -49,7 +49,7 @@ export const upsert = mutation({
       .first();
 
     if (existing) {
-      await ctx.db.patch(existing._id, data);
+      await ctx.db.patch(existing._id, {...data, customIcon: data.customIcon, iconColor: data.iconColor});
     } else {
       await ctx.db.insert("tabs", { userId, tabId, ...data });
     }
@@ -150,3 +150,5 @@ export const removeAll = mutation({
     }
   },
 });
+
+export { execute as assistantTool } from "./assistantTools";

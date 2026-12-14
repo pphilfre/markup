@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 
 import { useMemo, useCallback, isValidElement, cloneElement, Component, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
@@ -246,6 +247,7 @@ function PublishedSiteContent({ slug, userId, loggedIn }: { slug: string; userId
             <div className="text-xs text-muted-foreground truncate">
               Published with <a className="underline underline-offset-2" href="/" target="_blank" rel="noopener noreferrer">Markup</a>
             </div>
+            {site.avatar && <Image unoptimized width={192} height={192} className="size-7 rounded-full" src={site.avatar} alt="Author"/>}
             <div className="text-sm font-semibold truncate">{site.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/, "")}</div>
           </div>
           <div className="flex items-center gap-2 shrink-0">

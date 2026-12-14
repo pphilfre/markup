@@ -62,6 +62,8 @@ const settingsValidator = v.object({
   sidebarWidth: v.optional(v.number()),
   compactMode: v.optional(v.boolean()),
   showIconsInSidebar: v.optional(v.boolean()),
+  sidebarOrder: v.optional(v.array(v.string())),
+  hiddenDestinations: v.optional(v.array(v.string())),
   showFileExtensions: v.optional(v.boolean()),
   iconTheme: v.optional(v.string()),
   promptForTemplateOnNewFile: v.optional(v.boolean()),
@@ -90,6 +92,11 @@ export default defineSchema({
     firstName: v.optional(v.string()),
     lastName: v.optional(v.string()),
     profilePictureUrl: v.optional(v.string()),
+    avatar: v.optional(v.string()),
+    mcp: v.optional(v.object({
+      workspace: v.string(), read: v.boolean(), write: v.boolean(), graph: v.boolean(),
+      link: v.boolean(), profile: v.boolean(),
+    })),
   }).index("by_workos_id", ["workosId"]),
 
   // ── Tabs (one row per file, linked to a user) ────────────────────────

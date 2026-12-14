@@ -81,6 +81,7 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
             <span>
               {cloud.status === "error"
                 ? "Sync failed."
+                : cloud.status === "pending" ? "Waiting for a pause in editing"
                 : cloud.status === "synced"
                   ? "Up to date"
                   : cloud.status === "syncing"
@@ -93,6 +94,7 @@ export function SaveStatus({ compact = false, iconOnly = false }: { compact?: bo
             </span>
           </p>
         </div>
+        {cloud.status === "pending" && <button onClick={triggerManualSync}><RefreshCw size={13}/> Sync now</button>}
         {cloud.status === "error" && (
           <button onClick={triggerManualSync}>
             <RefreshCw size={13} />

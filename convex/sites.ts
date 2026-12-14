@@ -36,7 +36,10 @@ export const getBySlug = query({
         .query("sites")
         .withIndex("by_slug", (q) => q.eq("slug", normalized))
         .collect();
-      return pickLatestSite(matches);
+      const site = pickLatestSite(matches);
+      if (!site) return null;
+      const author = await ctx.db.query("users").withIndex("by_workos_id", q => q.eq("workosId", site.ownerUserId)).first();
+      return {...site, avatar: author?.avatar};
     } catch {
       return null;
     }

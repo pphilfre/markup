@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, List, Menu, PanelLeft, PanelRight, Pencil, Search, Sparkles, SquareX, Star, X, Settings } from "lucide-react";
 import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { getTabWorkspaceId, useEditorStore, type Tab } from "@/lib/store";
+import { RepositoryBrowser } from "../shell/repository-dialog";
 import { titleWithoutExtension } from "@/lib/projects";
 import { requestWorkspaceImport } from "@/lib/workspace-file-import";
 import { getFolderPath, getFolderTrail } from "@/lib/document-links";
@@ -16,7 +17,7 @@ import { ShareDialog } from "@/components/shell/share-dialog";
 import { ExportDialog } from "@/components/shell/export-dialog";
 import { PublishDialog } from "@/components/shell/publish-dialog";
 import { OrgPanel } from "@/components/shell/org-panel";
-import { TabFileIcon } from "@/components/shell/file-tree";
+import { ProfileSelector, TabFileIcon } from "@/components/shell/file-tree";
 import { Navigator } from "./navigator";
 import { CreateMenu, NewProjectDialog, ProjectPages } from "./project-pages";
 import { TaskDrawer } from "./task-view";
@@ -35,7 +36,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const destinations = { home: "Home", files: "Files", recent: "Recent", tasks: "Tasks", unfiled: "Inbox", trash: "Trash", overview: "Project", notes: "Notes", resources: "Resources" };
+const destinations = { github: "GitHub repositories", home: "Home", files: "Files", recent: "Recent", tasks: "Tasks", unfiled: "Inbox", trash: "Trash", overview: "Project", notes: "Notes", resources: "Resources" };
 
 export function AppShell() {
   const history = useNavigationHistory();
@@ -94,8 +95,9 @@ export function AppShell() {
       .filter((folder) => folder.id !== currentProject?.folderId);
   const openFolder = !active && page === "files" ? folderPath.at(-1) : undefined;
   const parentFolders = openFolder ? folderPath.slice(0, -1) : folderPath;
+  const showSuffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   const currentLabel = mode === "graph" ? "Knowledge graph"
-    : active?.title ?? openFolder?.name ?? (projectOverview ? project?.name : destinations[page]);
+    : (active && !showSuffix ? titleWithoutExtension(active.title) : active?.title) ?? openFolder?.name ?? (projectOverview ? project?.name : destinations[page]);
   const opened = openIds.flatMap((id) => {
     const tab = tabs.find((tab) => tab.id === id);
     return tab && getTabWorkspaceId(tab) === workspaceId ? [tab] : [];
@@ -233,6 +235,7 @@ export function AppShell() {
           >
             <Menu size={19} />
           </button>}
+          {!sidebarOpen && !layout.navigationIsDrawer && <div className="navigator-space-switcher collapsed-workspace"><ProfileSelector/></div>}
           <div className="workbench-history" role="group" aria-label="Navigation history">
             <button className="workspace-icon-button" aria-label="Go back" title="Go back (Alt+Left)" aria-keyshortcuts="Alt+ArrowLeft" disabled={!history.back} onClick={() => history.move("back")}><ArrowLeft size={17} /></button>
             <button className="workspace-icon-button" aria-label="Go forward" title="Go forward (Alt+Right)" aria-keyshortcuts="Alt+ArrowRight" disabled={!history.forward} onClick={() => history.move("forward")}><ArrowRight size={17} /></button>
@@ -315,7 +318,7 @@ export function AppShell() {
                   setInspectorOpen(!showInspector);
                 }}
               >
-                <PanelRight size={20} />
+                <PanelRight size={20}>{showInspector && <path d="M15 3h5q1 0 1 2v14q0 2-2 2h-4Z" fill="currentColor" stroke="none"/>}</PanelRight>
               </button>
             )}
             <button className="workspace-icon-button workbench-settings" title="Settings (Alt+S)" aria-label="Settings" aria-haspopup="dialog"
@@ -386,7 +389,7 @@ export function AppShell() {
                       <DropdownMenuRadioItem key={tab.id} value={tab.id} className="open-document-option"
                         title={location ? `${tab.title} — ${location}` : tab.title}>
                         <TabFileIcon tab={tab} />
-                        <span><strong>{tab.title}</strong>{location && <small>{location}</small>}</span>
+                        <span><strong>{showSuffix ? tab.title : titleWithoutExtension(tab.title)}</strong>{location && <small>{location}</small>}</span>
                       </DropdownMenuRadioItem>
                     );
                   })}
@@ -426,7 +429,7 @@ export function AppShell() {
               </>
             ) : (
               <div className="workbench-page-scroll" key={workspaceId + ":" + page}>
-                <ProjectPages onCreateProject={() => setNewProject(true)} />
+                {page === "github" ? <RepositoryBrowser workspace={workspaceId}/> : <ProjectPages onCreateProject={() => setNewProject(true)} />}
               </div>
             )}
           </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useCallback } from "react";
 import { useConvex } from "convex/react";
 import { reconcileRemoteProjectState } from "@/lib/project-sync";
 import { serializeCloudProjectData } from "@/lib/projects";
@@ -16,7 +16,7 @@ const ALLOWED_SETTINGS_KEYS: Array<keyof Settings> = [
   "letterSpacing", "maxLineWidth", "showInvisibleCharacters", "autoCloseBrackets", "autoCloseMarkdownFormatting",
   "autoFormatLists", "continueListOnEnter", "spellCheck", "autoPunctuation", "suggestCorrectionsOnDoubleTap", "smartQuotes", "smartDashes", "convertTabsToSpaces", "wordWrap",
   "highlightCurrentLine", "highlightMatchingBrackets", "cursorAnimation", "multiCursorSupport", "themeMode",
-  "customThemeColors", "sidebarPosition", "sidebarWidth", "compactMode", "showIconsInSidebar", "showFileExtensions", "iconTheme",
+  "customThemeColors", "sidebarPosition", "sidebarWidth", "compactMode", "showIconsInSidebar", "showFileExtensions", "sidebarOrder", "hiddenDestinations", "iconTheme",
   "promptForTemplateOnNewFile",
   "codeBlockTheme", "headingStyle", "linkStyle", "checkboxStyle", "customFontFamily",
   "fileTreeWidth", "splitRatio",
@@ -93,7 +93,7 @@ type SyncComparableTab = {
   iconColor?: string;
 };
 
-const SAVE_DEBOUNCE_MS = 1500;
+const SAVE_DEBOUNCE_MS = 10000;
 
 function getTabSyncKey(tab: SyncComparableTab): string {
   return JSON.stringify([
@@ -165,6 +165,7 @@ export function ConvexSync() {
   const isHydrating = useRef(false);
   const hasHydratedFromConvex = useRef(false);
   const didInitialSave = useRef(false);
+  const dirtySince = useRef(0);
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Track what we last pushed so we can distinguish our own echoes
   const lastPushedTabs = useRef<string>("");
@@ -261,6 +262,7 @@ export function ConvexSync() {
     const workspaceChanged = nextWorkspaceKey !== lastPushedWorkspace.current;
 
     if (!tabsChanged && !workspaceChanged) {
+      setSyncState({status:"synced",error:null});
       return;
     }
 
@@ -297,7 +299,7 @@ export function ConvexSync() {
         }
       }
 
-      // Sync shared note content in real-time
+      // Send changed shared copies in the same save cycle.
       if (sharedTabs && changedTabs.length > 0) {
         const sharedTabIds = new Set(sharedTabs.map((s) => s.tabId));
         const sharedWrites: Array<Promise<unknown>> = [];
@@ -330,6 +332,7 @@ export function ConvexSync() {
         });
       }
 
+      pendingPush.current = false;
       lastPushedTabs.current = nextTabsKey;
       lastPushedTabById.current = nextTabStateById;
       lastPushedWorkspace.current = nextWorkspaceKey;
@@ -337,16 +340,25 @@ export function ConvexSync() {
         lastPushedSharedById.current.delete(removedTabId);
       }
 
-      setSyncState({ status: "synced", lastSyncedAt: Date.now(), error: null });
+      setSyncState({ status: dirtySince.current ? "pending" : "synced", lastSyncedAt: Date.now(), error: null });
     } catch (err) {
+      pendingPush.current = true;
       console.error("[ConvexSync] push failed:", err);
       setSyncState({ status: "error", error: String(err) });
     }
   }, [userId, upsertTab, removeTab, saveWorkspace, sharedTabs, updateSharedContent]);
 
-  // ── Manual sync: pull from Convex then push local state ────────────
+  // ── Manual sync: send queued edits before allowing a remote refresh ────────────
   const manualSync = useCallback(async () => {
     if (!userId || !isAuthenticated) return;
+    if (saveTimeout.current || pendingPush.current) {
+      if (saveTimeout.current) clearTimeout(saveTimeout.current);
+      saveTimeout.current = null;
+      dirtySince.current = 0;
+      pendingPush.current = false;
+      await pushCurrentState();
+      return;
+    }
 
     setSyncState({ status: "syncing", error: null });
 
@@ -803,7 +815,7 @@ export function ConvexSync() {
 
     // Check if tabs changed from what we last pushed
     const incomingTabsKey = JSON.stringify(
-      remoteTabs.map((t) => ({ tabId: t.tabId, title: t.title, content: t.content, workspaceId: (t as Record<string, unknown>).workspaceId as string | undefined, folderId: t.folderId, tags: t.tags ?? [], pinned: t.pinned ?? false, noteType: ((t as Record<string, unknown>).noteType as string) ?? "note" }))
+      remoteTabs.map((t) => ({ tabId: t.tabId, title: t.title, content: t.content, workspaceId: (t as Record<string, unknown>).workspaceId as string | undefined, folderId: t.folderId, tags: t.tags ?? [], pinned: t.pinned ?? false, noteType: ((t as Record<string, unknown>).noteType as string) ?? "note", customIcon: t.customIcon, iconColor: t.iconColor }))
     );
 
     const incomingWorkspaceKey = JSON.stringify({
@@ -865,7 +877,13 @@ export function ConvexSync() {
     const current = useEditorStore.getState();
     const localTabs = current.tabs.filter((t) => t.origin === "local");
     const localTabIdSet = new Set(localTabs.map((t) => t.id));
-    const mergedTabs = [...tabs, ...localTabs];
+    // Preserve unsent edits when another device or an MCP client changes a different note.
+    const pending = current.tabs.filter(t => t.origin !== "local" &&
+      lastPushedTabById.current.get(t.id) !== getTabSyncKey({...t, tabId: t.id}));
+    const liveIds = new Set(current.tabs.map(t => t.id));
+    const pendingIds = new Set(pending.map(t => t.id));
+    const mergedTabs = [...tabs.filter(t => !pendingIds.has(t.id) &&
+      (liveIds.has(t.id) || !lastPushedTabById.current.has(t.id))), ...pending, ...localTabs];
     const onlineTabIdSet = new Set(tabs.map((t) => t.id));
     const requestedTabId = getRequestedTabOverride(onlineTabIdSet);
 
@@ -1008,6 +1026,8 @@ export function ConvexSync() {
     applyCollabUpdates();
   }, [sharedTabs]);
 
+  const pushLatest = useEffectEvent(() => pushCurrentState());
+
   // ── Persist store changes → Convex (debounced) ─────────────────────
   useEffect(() => {
     if (!isAuthenticated || !userId) return;
@@ -1037,18 +1057,30 @@ export function ConvexSync() {
         }
 
         if (saveTimeout.current) clearTimeout(saveTimeout.current);
-        saveTimeout.current = setTimeout(() => {
-          pushCurrentState();
-        }, SAVE_DEBOUNCE_MS);
+        if (!dirtySince.current) setSyncState({status:"pending",error:null});
+        dirtySince.current ||= Date.now();
+        saveTimeout.current = setTimeout(flush, Math.min(SAVE_DEBOUNCE_MS, 60000 - (Date.now() - dirtySince.current)));
       },
       { equalityFn: shallow }
     );
 
+    function flush() {
+      if (!saveTimeout.current) return;
+      clearTimeout(saveTimeout.current);
+      saveTimeout.current = null;
+      dirtySince.current = 0;
+      void pushLatest();
+    }
+    const onVisibility = () => { if (document.hidden) flush(); };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
       unsub();
       if (saveTimeout.current) clearTimeout(saveTimeout.current);
+      saveTimeout.current = null;
+      dirtySince.current = 0;
     };
-  }, [isAuthenticated, userId, pushCurrentState]);
+  }, [isAuthenticated, userId]);
 
   // ── Offline banner ──────────────────────────────────────────────────
   if (!isOnline) {

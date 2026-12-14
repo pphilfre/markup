@@ -9,6 +9,7 @@ export type ProjectPage =
   | "resources"
   | "unfiled"
   | "trash"
+  | "github"
   | "files"
   | "recent";
 export type Navigation = {
@@ -266,7 +267,7 @@ function repairBoardColumns(data: ProjectData): ProjectData {
   return tasks === data.tasks ? data : { ...data, tasks };
 }
 export function titleWithoutExtension(title: string) {
-  return title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "");
+  return title.replace(/\.(md|markdown|canvas|mindmap|kanban|pdf)$/i, "");
 }
 export function isTaskVisible(task: ProjectTask, data: ProjectData): boolean {
   return (

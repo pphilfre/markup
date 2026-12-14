@@ -50,6 +50,7 @@ export type DbTab = {
 };
 
 export type DbSharedNote = {
+  avatar?: string;
   shareId: string;
   ownerUserId: string;
   tabId: string;
@@ -64,6 +65,7 @@ export type DbSharedNote = {
 };
 
 export type DbSite = {
+  avatar?: string;
   slug: string;
   ownerUserId: string;
   tabId: string;

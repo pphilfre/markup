@@ -529,7 +529,7 @@ function AiChatPanelContent({
   const ensureModels = useAiChatStore((s) => s.ensureModels);
 
   const tabs = useEditorStore((s) => s.tabs);
-  const hideMd = useEditorStore((s) => s.settings.hideMdExtensions);
+  const hideMd = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
   const { activeTab } = useActiveTab();
   const [mode, setMode] = useState<"ask" | "edit">("ask");
   const viewMode = useEditorStore((s) => s.viewMode);

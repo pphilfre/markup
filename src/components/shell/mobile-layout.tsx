@@ -52,7 +52,7 @@ import { MindmapView } from "@/components/shell/mindmap";
 import { KanbanView } from "@/components/shell/kanban";
 import { PdfEditorView } from "@/components/shell/pdf-editor";
 import { NewFileTemplateDialog } from "@/components/shell/new-file-template-dialog";
-import { RepositoryDialog } from "@/components/shell/repository-dialog";
+import { RepositoryBrowser } from "@/components/shell/repository-dialog";
 import { FirstRunDialog } from "@/components/shell/first-run-dialog";
 import { AiChatMobileModal } from "@/components/shell/ai-chat-panel";
 import { TaskDrawer } from "@/components/workspace/task-view";
@@ -547,6 +547,7 @@ function MobileFileTreeContent({ onClose }: { onClose: () => void }) {
 
 // ── Mobile Content Area ───────────────────────────────────────────────────
 function MobileContent() {
+  const page = useEditorStore(s=>s.navigation.page);
   const viewMode = useEditorStore((s) => s.viewMode);
   const activeTabId = useEditorStore((s) => s.activeTabId);
   const activeProfileId = useEditorStore((s) => s.activeProfileId);
@@ -593,6 +594,7 @@ function MobileContent() {
     lineHeight: settings.lineHeight,
   };
 
+  if (!activeTabId && page === "github") return <div className="overflow-auto"><RepositoryBrowser workspace={activeProfileId}/></div>;
   if (!activeTabId || !activeTab) {
     return (
       <main className="flex flex-1 items-center justify-center bg-background px-6">
@@ -722,7 +724,6 @@ export function MobileLayout() {
       <SpotlightSearch />
       <SettingsPanel />
       <FirstRunDialog />
-      <RepositoryDialog />
       <NewFileTemplateDialog />
       <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} />
       <AiChatMobileModal />

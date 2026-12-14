@@ -61,7 +61,7 @@ export function DocumentActions({ tab, trigger, onRename, onClose, onAction, lab
           {labelled ? <>Actions <ChevronDown size={14} /></> : <MoreHorizontal size={17} />}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+      <DropdownMenuContent className="compact-actions" align="end" onCloseAutoFocus={(event) => {
         const action = afterMenuClose.current;
         afterMenuClose.current = null;
         if (!action) return;
@@ -90,6 +90,7 @@ export function DocumentActions({ tab, trigger, onRename, onClose, onAction, lab
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => { afterMenuClose.current = onClose; }}><X size={15} /> Close tab</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => useEditorStore.setState({ openTabIds: [], activeTabId: null }); }}><X size={15}/> Close all tabs</DropdownMenuItem>
         <DropdownMenuItem variant="destructive" onSelect={() => useEditorStore.getState().deleteTab(tab.id)}>
           <Trash2 size={15} /> Move to trash
         </DropdownMenuItem>

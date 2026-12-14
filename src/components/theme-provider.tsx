@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { DEFAULT_SETTINGS, useEditorStore } from "@/lib/store";
+import { useEditorStore } from "@/lib/store";
 import { isTauri } from "@/lib/tauri";
 import type { CustomThemeColors, ThemeMode } from "@/lib/store";
 
@@ -274,17 +274,9 @@ export function applyThemeModeToDocument(
 
   if (accentColor && /^#[0-9a-f]{6}$/i.test(accentColor)) {
     root.style.setProperty("--accent-color", accentColor);
-    if (accentColor.toLowerCase() !== DEFAULT_SETTINGS.accentColor) {
-      const [red, green, blue] = [1, 3, 5].map((index) => {
-        const value = parseInt(accentColor.slice(index, index + 2), 16) / 255;
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-      root.style.setProperty("--primary", accentColor);
-      root.style.setProperty("--primary-foreground", luminance > 0.179 ? "#000" : "#fff");
-      root.style.setProperty("--accent", `color-mix(in srgb, ${accentColor} 16%, var(--background))`);
-      root.style.setProperty("--accent-foreground", "var(--foreground)");
-    }
+    root.style.setProperty("--primary", accentColor);
+    root.style.setProperty("--accent", `color-mix(in srgb, ${accentColor} ${base === "dark" ? 22 : 10}%, var(--background))`);
+    root.style.setProperty("--accent-foreground", "var(--foreground)");
   }
 
   const colorKeyMap: Record<string, string> = {

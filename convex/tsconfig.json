@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "target": "ESNext",
+    "incremental": false,
+    "plugins": []
+  },
+  "include": ["./**/*.ts"],
+  "exclude": ["./_generated"]
+}

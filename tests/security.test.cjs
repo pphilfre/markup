@@ -74,3 +74,45 @@ test("private Convex shares restrict access to owners and verified invitees", as
   await updateByShareId._handler({ db, auth: auth(null) }, edit);
   assert.equal(patches.length, 1);
 });
+
+const { execute } = require("../convex/assistantTools.ts");
+
+test("MCP enforces permissions at call time and isolates workspace notes", async () => {
+  const owner = {};
+  const notes = [
+    {tabId:"a",_id:"a",title:"Alpha.md",content:"[[Beta]]"},
+    {tabId:"b",_id:"b",title:"Beta.md",content:""},
+    {tabId:"c",_id:"c",title:"Other.md",content:"private",workspaceId:"other"},
+    {tabId:"d",_id:"d",title:"Hidden.pdf",noteType:"pdf",content:"private"},
+  ];
+  const db = {
+    query: table => ({withIndex: (_,filter) => {
+      const terms = {};
+      filter({eq(key,value){ terms[key]=value; return this; }});
+      assert.equal(terms[table==="users"?"workosId":"userId"], "owner");
+      return {
+        unique: async () => table==="users" ? owner : notes.find(n=>n.tabId===terms.tabId),
+        collect: async () => notes
+      };
+    }}),
+    patch: async (id,data) => Object.assign(notes.find(n=>n._id===id),data)
+  };
+  const call = (tool,input={}) => execute._handler({db},{userId:"owner",tool,input});
+  assert.deepEqual(await call(),{tools:[]});
+  owner.mcp={workspace:"default",graph:true};
+  assert.ok((await call("read_note",{id:"a"})).error);
+  assert.deepEqual((await call("get_graph")).edges,[{source:"a",target:"b"}]);
+  assert.equal((await call("get_graph")).nodes.length,2);
+  owner.mcp.read=true;
+  for (const id of ["c","d"]) assert.ok((await call("read_note",{id})).error);
+  assert.ok((await call("link_notes",{id:"a",target:"b"})).error);
+  owner.mcp.link=true;
+  assert.ok((await call("link_notes",{id:"a",target:"c"})).error);
+  assert.ok((await call("link_notes",{id:"b",target:"a"})).ok);
+  assert.match(notes[1].content,/#note\/a/);
+  owner.mcp.write=true;
+  assert.ok((await call("replace_note",{id:"a",original:"stale",content:"new"})).error);
+  assert.ok((await call("replace_note",{id:"a",original:"[[Beta]]",content:"new"})).ok);
+  owner.mcp={};
+  assert.ok((await call("read_note",{id:"a"})).error);
+});

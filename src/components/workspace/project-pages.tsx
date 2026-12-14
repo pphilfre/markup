@@ -25,6 +25,7 @@ import {
   type NoteType,
   type Tab,
 } from "@/lib/store";
+import { TabFileIcon, openAppearance } from "@/components/shell/file-tree";
 import { titleWithoutExtension } from "@/lib/projects";
 import { getFolderPath } from "@/lib/document-links";
 import { Button } from "@/components/ui/button";
@@ -357,6 +358,7 @@ export function DocumentRows({
   selection?: { ids: ReadonlySet<string>; onChange: (id: string, checked: boolean) => void };
 }) {
   const open = useEditorStore((s) => s.openTab);
+  const showSuffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   const assign = useEditorStore((s) => s.assignDocument);
   const remove = useEditorStore((s) => s.deleteTab);
   const pin = useEditorStore((s) => s.togglePin);
@@ -365,7 +367,7 @@ export function DocumentRows({
   return (
     <div className="document-list">
       {documents.map((tab) => {
-        const Icon = DOCUMENT_ICONS[tab.noteType] ?? FileText;
+
         const meta = data.documents[tab.id];
         const project = meta?.projectId ? data.projects[meta.projectId] : null;
         const location = (selection ? project?.name : getFolderPath(tab.folderId, folders) || project?.name);
@@ -374,9 +376,9 @@ export function DocumentRows({
           <div key={tab.id} className="document-row" data-selected={selection?.ids.has(tab.id) || undefined}>
             {selection && <input className="document-row-check" type="checkbox" aria-label={`Select ${tab.title}`}
               checked={selection.ids.has(tab.id)} onChange={(event) => selection.onChange(tab.id, event.target.checked)} />}
-            <Icon size={18} className="document-type-icon" aria-hidden />
+            <TabFileIcon tab={tab} className="document-type-icon size-[18px]" />
             <button className="document-row-main" onClick={() => open(tab.id)}>
-              <strong>{titleWithoutExtension(tab.title)}</strong>
+              <strong>{showSuffix ? tab.title : titleWithoutExtension(tab.title)}</strong>
               {showProject && (
                 <span title={location}>
                   {location ||
@@ -414,6 +416,7 @@ export function DocumentRows({
                 <DropdownMenuItem onClick={() => open(tab.id)}>
                   Open document
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openAppearance(tab.id)}>Change icon and colour</DropdownMenuItem>
                 <DropdownMenuItem variant={tab.pinned ? "destructive" : "default"} onClick={() => pin(tab.id)}>
                   {tab.pinned ? "Remove from favourites" : "Add to favourites"}
                 </DropdownMenuItem>

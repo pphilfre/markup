@@ -19,7 +19,7 @@ function TabItem({ id, title, isActive }: { id: string; title: string; isActive:
   const switchTab = useEditorStore((s) => s.switchTab);
   const closeTab = useEditorStore((s) => s.closeTab);
   const renameTab = useEditorStore((s) => s.renameTab);
-  const hideMd = useEditorStore((s) => s.settings.hideMdExtensions);
+  const hideMd = useEditorStore((s) => s.settings.hideMdExtensions || !s.settings.showFileExtensions);
   const noteType = useEditorStore((s) => s.tabs.find((t) => t.id === id)?.noteType ?? "note");
 
   const EXT_MAP = { note: ".md", whiteboard: ".canvas", mindmap: ".mindmap", kanban: ".kanban", pdf: ".pdf" } as const;
@@ -27,7 +27,7 @@ function TabItem({ id, title, isActive }: { id: string; title: string; isActive:
 
   // Strip all known extensions for display
   const stripExt = (t: string) => t.replace(/\.(md|canvas|mindmap|kanban|pdf)$/, "");
-  const displayName = hideMd && noteType === "note" ? stripExt(title) : title.replace(/\.(canvas|mindmap|kanban|pdf)$/, "");
+  const displayName = hideMd ? stripExt(title) : title;
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(stripExt(title));

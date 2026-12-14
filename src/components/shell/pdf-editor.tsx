@@ -338,7 +338,7 @@ export function PdfEditorView() {
           });
           setTabOrigin("online");
           if (!missingRemoteFile) updateTitle(activeTabId, fileName);
-          setStatus("Saved online.");
+          setStatus("Annotations saved on this device");
           return;
         }
 
@@ -484,7 +484,7 @@ export function PdfEditorView() {
             onChange={handleImportChange}
           />
           <Button
-            variant="outline"
+            variant="ghost"
             size={compactToolbar ? "icon-sm" : "sm"}
             onClick={save}
             disabled={busy}
@@ -539,7 +539,7 @@ export function PdfEditorView() {
   }
 
   return (
-    <div ref={pane} className="relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-background">
+    <div ref={pane} className="markup-pdf relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-background">
       {!hasPdf ? (
         <div className="flex h-full flex-col items-center justify-center gap-4 px-4 text-center">
           <input
@@ -598,7 +598,7 @@ export function PdfEditorView() {
             onSave={saveAnnotations}
             layoutStyle={{ width: "100%", height: "100%" }}
             enableNativeAnnotations
-            defaultShowAnnotationsSidebar={width >= 1100}
+            defaultShowAnnotationsSidebar={false}
           />
           <div
             className={cn(

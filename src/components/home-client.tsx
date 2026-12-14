@@ -1,7 +1,7 @@
 "use client";
 
+import { FileAppearance } from "./shell/file-tree";
 import { AppShell } from "@/components/workspace/app-shell";
-import { RepositoryDialog } from "@/components/shell/repository-dialog";
 import { FirstRunDialog } from "@/components/shell/first-run-dialog";
 import { LinkPicker } from "@/components/editor";
 import { SettingsPanel } from "@/components/shell/settings-panel";
@@ -44,6 +44,26 @@ export function HomeClient() {
     // remain fully visible instead of getting clipped at the viewport edge.
     appRoot.style.width = `${100 / zoomFactor}vw`;
     appRoot.style.height = `${100 / zoomFactor}dvh`;
+  }, [hydrated, zoomLevel]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport || !navigator.maxTouchPoints || !hydrated) return;
+    const root = document.getElementById("markup-app-root");
+    if (!root) return;
+    const resize = () => {
+      if (viewport.scale !== 1) return;
+      root.style.height = viewport.height * 100 / zoomLevel + "px";
+      root.style.top = viewport.offsetTop * 100 / zoomLevel + "px";
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+      root.style.removeProperty("top");
+    };
   }, [hydrated, zoomLevel]);
 
   // Check for shared note URL parameter
@@ -149,10 +169,10 @@ export function HomeClient() {
       <DesktopDebugNotice />
       <SettingsPanel />
       <FirstRunDialog />
-      <RepositoryDialog />
       <NewFileTemplateDialog />
       <LinkPicker />
       <AppShell />
+      <FileAppearance />
     </div>
   );
 }

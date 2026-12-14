@@ -487,7 +487,7 @@ export function MarkdownPreview({
                   className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs transition-colors hover:bg-muted"
                 >
                   <span className="opacity-60">←</span>
-                  {tab.title.replace(/\.md$/, "")}
+                  {settings.showFileExtensions && !settings.hideMdExtensions ? tab.title : tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/i, "")}
                 </button>
               ))}
             </div>

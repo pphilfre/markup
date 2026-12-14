@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 
 import { useDbMutation, useDbQuery } from "@/lib/db-hooks";
 import { useAuthState } from "@/components/convex-client-provider";
@@ -378,6 +379,7 @@ export function SharedNoteViewer({ shareId, onBack }: SharedNoteViewerProps) {
           <ArrowLeft className="h-4 w-4" />
         </Button>
 
+        {sharedNote.avatar && <Image unoptimized width={192} height={192} src={sharedNote.avatar} alt="Author" className="size-7 rounded-full"/>}
         <h1 className="flex-1 truncate text-sm font-medium">
           {sharedNote.title.replace(/\.md$/, "")}
           {noteType === "whiteboard" && (

@@ -284,6 +284,7 @@ export function GraphView() {
     return Array.from(tagSet).sort();
   }, [tabs]);
 
+  const showSuffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   // Build graph data
   const { nodes, links } = useMemo(() => {
     const nodeMap = new Map<string, GraphNode>();
@@ -292,7 +293,7 @@ export function GraphView() {
       const group = groups.find((g) => g.nodeIds.has(tab.id));
       nodeMap.set(tab.id, {
         id: tab.id,
-        title: tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/, ""),
+        title: showSuffix ? tab.title : tab.title.replace(/\.(md|canvas|mindmap|kanban|pdf)$/, ""),
         tags: tab.tags,
         hasContent: tab.content.trim().length > 0,
         groupId: group?.id,
@@ -337,7 +338,7 @@ export function GraphView() {
     });
 
     return { nodes: Array.from(nodeMap.values()), links: graphLinks };
-  }, [tabs, manualLinks, groups]);
+  }, [tabs, manualLinks, groups, showSuffix]);
 
   // Filter nodes
   const filteredNodeIds = useMemo(() => {

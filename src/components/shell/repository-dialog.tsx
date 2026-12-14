@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { get, set } from "idb-keyval";
 import { Download, FileText, GitBranch } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useEditorStore } from "@/lib/store";
 import { saveExport } from "@/lib/save-export";
@@ -14,21 +13,29 @@ type Repo = { name: string; branch: string; folder?: string; links: Link[] };
 type Listing = Awaited<ReturnType<typeof listMarkdown>>;
 const label = (repo: Repo) => repo.name + " @ " + repo.branch;
 
-export function RepositoryDialog() {
-  const workspace = useEditorStore(s => s.activeProfileId);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const show = () => setOpen(true);
-    document.addEventListener("markup-github", show);
-    return () => document.removeEventListener("markup-github", show);
-  }, []);
-  return <Dialog open={open} onOpenChange={setOpen}>
-    {open && <RepositoryBrowser key={workspace} workspace={workspace} close={() => setOpen(false)}/>}
-  </Dialog>;
+function WorkingTree({files, render, prefix = ""}: {
+  files: MarkdownBlob[];
+  render: (file: MarkdownBlob) => React.ReactNode;
+  prefix?: string;
+}) {
+  const directories = new Map<string, MarkdownBlob[]>();
+  const leaves: MarkdownBlob[] = [];
+  for (const file of files) {
+    const path = file.path.slice(prefix.length);
+    if (!path.includes("/")) { leaves.push(file); continue; }
+    const name = path.split("/")[0];
+    if (!directories.has(name)) directories.set(name, []);
+    directories.get(name)!.push(file);
+  }
+  return <div>{Array.from(directories, ([name, children]) =>
+    <details key={name} open><summary className="cursor-pointer py-1.5 font-medium">{name} <small>{children.length}</small></summary>
+      <div className="ml-2 border-l pl-3"><WorkingTree files={children} render={render} prefix={prefix + name + "/"}/></div>
+    </details>)}{leaves.map(render)}</div>;
 }
 
-function RepositoryBrowser({workspace, close}: {workspace: string; close: () => void}) {
+export function RepositoryBrowser({workspace}: {workspace: string}) {
   const key = "markup-repositories:" + workspace;
+  const [changed, setChanged] = useState<Set<string>>(new Set());
   const [repos, setRepos] = useState<Repo[]>([]);
   const [selected, select] = useState("");
   const [listing, setListing] = useState<Listing>();
@@ -39,8 +46,22 @@ function RepositoryBrowser({workspace, close}: {workspace: string; close: () => 
   const controller = useRef<AbortController | null>(null);
   const tabs = useEditorStore(s => s.tabs);
   const repo = repos.find(r => label(r) === selected);
+  useEffect(() => {
+    let live = true;
+    async function compare() {
+      const changes = new Set<string>();
+      for (const link of repo?.links ?? []) {
+        const note = tabs.find(t => t.id === link.id);
+        if (!live) return;
+        if (note && await fingerprint(note.content) !== link.original) changes.add(link.id);
+      }
+      if (live) setChanged(changes);
+    }
+    void compare().catch(() => { if (live) setError("Unable to compare workspace copies."); });
+    return () => { live = false; };
+  }, [repo, tabs]);
   const linked = (repo?.links ?? []).flatMap(link => {
-    const tab = tabs.find(t => t.id === link.id);
+    const tab = tabs.find(t => t.id === link.id && (t.workspaceId ?? "default") === workspace);
     return tab ? [{ ...link, tab }] : [];
   });
   useEffect(() => {
@@ -86,7 +107,6 @@ function RepositoryBrowser({workspace, close}: {workspace: string; close: () => 
 
   function openNote(id: string) {
     useEditorStore.getState().openTab(id);
-    close();
   }
 
   function importNote(source: Repo, file: MarkdownBlob) {
@@ -126,10 +146,10 @@ function RepositoryBrowser({workspace, close}: {workspace: string; close: () => 
   }
 
   const matches = listing?.files.filter(f => f.path.toLowerCase().includes(query.toLowerCase())) ?? [];
-  return <DialogContent className="sm:max-w-2xl">
-    <DialogTitle className="flex items-center gap-2"><GitBranch size={18}/> GitHub repositories</DialogTitle>
-    <DialogDescription>Open public Markdown files as workspace notes. Edits follow your sync settings. Repository links stay on this device. Nothing is pushed to GitHub.</DialogDescription>
-    <fieldset disabled={!!busy || !ready} className="grid min-w-0 gap-3 text-sm">
+  return <main className="repository-screen">
+    <h1 className="flex items-center gap-2"><GitBranch size={18}/> GitHub repositories</h1>
+    <p>Open public Markdown files as workspace notes. Edits follow your sync settings. Repository links stay on this device. Nothing is pushed to GitHub.</p>
+    <fieldset disabled={!!busy || !ready} className="repository-layout grid min-w-0 gap-3 text-sm">
       <form className="flex flex-wrap gap-2" onSubmit={event => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -157,35 +177,35 @@ function RepositoryBrowser({workspace, close}: {workspace: string; close: () => 
           }}>Remove</Button>
         </div>
         {linked.length > 0 && <>
-          <div className="flex flex-wrap items-center justify-between gap-2"><strong>Workspace copies</strong>
+          <div className="flex flex-wrap items-center justify-between gap-2"><strong>Workspace copies · {linked.filter(l => changed.has(l.id)).length} modified</strong>
             <Button size="sm" onClick={() => exportChanges(repo)}><Download/> Export changes (.zip)</Button>
           </div>
           <p className="text-xs text-muted-foreground">The ZIP includes files changed since import at their original paths. Reopening a copy keeps your edits.</p>
           <div className="max-h-40 overflow-auto">{linked.map(({path, tab}) => <div key={tab.id} className="flex items-center gap-2">
-            <button className="flex-1 truncate rounded p-2 text-left hover:bg-muted" onClick={() => openNote(tab.id)}>{path}</button>
+            <button className="flex-1 truncate rounded p-2 text-left hover:bg-muted" onClick={() => openNote(tab.id)}>{path}</button>{changed.has(tab.id) && <small className="rounded bg-accent px-2 py-1">Modified</small>}
             <Button variant="ghost" size="sm" aria-label={"Download " + path} onClick={() => run("Saving…", async () => {
               await saveExport(new Blob([tab.content], {type:"text/markdown"}), path.split("/").pop()!);
             })}><Download/></Button>
           </div>)}</div>
         </>}
-        {listing && <>
+        {listing && <section className="repository-tree grid content-start gap-3"><strong>Working tree · {repo.branch}</strong>
           <input aria-label="Filter Markdown files" placeholder="Filter by path…" className="rounded-md border p-2" value={query} onChange={e => search(e.target.value)}/>
           {listing.truncated && <p>GitHub returned a partial file list.</p>}
-          <div className="max-h-[32vh] overflow-auto">
+          <div className="overflow-auto">
             {!matches.length && <p>No matching Markdown files.</p>}
-            {matches.slice(0,200).map(file => {
+            <WorkingTree files={matches.slice(0,200)} render={file => {
               const copy = linked.find(link => link.path === file.path);
               return <button className="flex w-full items-center gap-2 rounded p-2 text-left hover:bg-muted" key={file.path}
                 onClick={() => copy ? openNote(copy.id) : importNote(repo, file)}>
-                <FileText size={15}/><span className="flex-1 break-all">{file.path}</span>{copy && <small>Open copy</small>}
+                <FileText size={15}/><span className="flex-1 break-all">{file.path.split("/").pop()}</span>{copy && <small>{changed.has(copy.id) ? "Modified" : "Open copy"}</small>}
               </button>;
-            })}
+            }}/>
             {matches.length > 200 && <p>Showing 200 of {matches.length}. Filter to narrow the list.</p>}
           </div>
-        </>}
+        </section>}
       </>}
     </fieldset>
     {busy && <p role="status" className="model-wait"><span aria-hidden><i/><i/><i/></span>{busy}</p>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-  </DialogContent>;
+  </main>;
 }

@@ -17,6 +17,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { getTabWorkspaceId, useEditorStore, type NoteType } from "@/lib/store";
+import { openAppearance } from "../shell/file-tree";
 import { getFolderPath, getWorkspaceFolders } from "@/lib/document-links";
 import {
   isTaskVisible,
@@ -187,6 +188,7 @@ export function WorkbenchHome({
 }
 
 export function ProjectOverviewV2() {
+  const showSuffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   const id = useEditorStore((s) => s.navigation.projectId),
     data = useEditorStore((s) => s.projectData),
     tabs = useEditorStore((s) => s.tabs),
@@ -294,7 +296,7 @@ export function ProjectOverviewV2() {
             onClick={() => useEditorStore.getState().openTab(board.id)}
           >
             <KanbanSquare size={16} />
-            {titleWithoutExtension(board.title)}
+            {showSuffix ? board.title : titleWithoutExtension(board.title)}
           </button>
         ))}
       </div>}
@@ -592,7 +594,9 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
       {groups.map(([folderId, items]) => (
         <section className="library-folder-group" key={folderId}>
           <h2>
-            <FolderOpen size={16} />
+            {folderId !== "root" ? <button aria-label={"Change colour of "+getFolderPath(folderId,folders)} onClick={() => openAppearance(folderId)}>
+              <FolderOpen size={16} style={{color: folders.find(folder => folder.id === folderId)?.color}} />
+            </button> : <FolderOpen size={16}/>}
             {getFolderPath(folderId, folders) || "Loose files"}
             <span>{items.length}</span>
           </h2>
@@ -616,6 +620,7 @@ export function WorkspaceLibrary({ inbox = false }: { inbox?: boolean }) {
 }
 
 export function TaskBoardsBar({ projectId }: { projectId: string | null }) {
+  const showSuffix = useEditorStore(s => s.settings.showFileExtensions && !s.settings.hideMdExtensions);
   const tabs = useEditorStore((s) => s.tabs),
     folders = useEditorStore((s) => s.folders),
     data = useEditorStore((s) => s.projectData),
@@ -631,7 +636,7 @@ export function TaskBoardsBar({ projectId }: { projectId: string | null }) {
     <div className="project-board-shortcuts task-board-links">
       {boards.map((board) => {
         const location = getFolderPath(board.folderId, folders);
-        const name = titleWithoutExtension(board.title);
+        const name = showSuffix ? board.title : titleWithoutExtension(board.title);
         return (
           <button key={board.id} onClick={() => useEditorStore.getState().openTab(board.id)}
             title={location || undefined} aria-label={location ? `${name} in ${location}` : undefined}>

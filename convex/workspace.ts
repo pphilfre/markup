@@ -68,6 +68,8 @@ const settingsValidator = v.object({
   sidebarWidth: v.optional(v.number()),
   compactMode: v.optional(v.boolean()),
   showIconsInSidebar: v.optional(v.boolean()),
+  sidebarOrder: v.optional(v.array(v.string())),
+  hiddenDestinations: v.optional(v.array(v.string())),
   showFileExtensions: v.optional(v.boolean()),
   iconTheme: v.optional(v.string()),
   promptForTemplateOnNewFile: v.optional(v.boolean()),

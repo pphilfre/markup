@@ -265,7 +265,7 @@ export function MarkdownEditor({ onScroll }: { onScroll?: (fraction: number) => 
 
     viewRef.current = view;
     setEditorView(view);
-    view.focus();
+    if (!navigator.maxTouchPoints && !/Mac/.test(navigator.platform)) view.focus();
 
     let scrollHandler: (() => void) | null = null;
     if (onScroll) {

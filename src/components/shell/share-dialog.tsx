@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { AccountTools } from "../account-tools";
 import { useDbMutation, useDbQuery } from "@/lib/db-hooks";
 import { useAuthState } from "@/components/convex-client-provider";
 import { signIn } from "@/lib/tauri";
@@ -210,7 +211,7 @@ export function ShareDialog({ open, onOpenChange, tabId }: ShareDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="workflow-dialog">
         <DialogHeader>
-          <DialogTitle>Share</DialogTitle>
+          <DialogTitle className="flex items-center gap-2"><span className="grid size-7 place-items-center rounded-full bg-muted"><AccountTools/></span> Share</DialogTitle>
           <DialogDescription className="truncate" title={tab.title}>{tab.title}</DialogDescription>
         </DialogHeader>
 

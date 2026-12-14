@@ -229,6 +229,8 @@ export interface Settings {
   sidebarWidth: number; // px
   compactMode: boolean;
   showIconsInSidebar: boolean;
+  sidebarOrder?: string[];
+  hiddenDestinations?: string[];
   fileTreeOnly: boolean;
   showFileExtensions: boolean;
   iconTheme: "default" | "minimal" | "colorful";

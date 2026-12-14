@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getDbProvider } from "@/lib/db-provider";
-import { FolderOpen, LogIn, ChevronLeft, ChevronRight, FileText, Upload, BookOpen } from "lucide-react";
+import { FolderOpen, ChevronLeft, ChevronRight, FileText, Upload, BookOpen } from "lucide-react";
 import { Cloud, Laptop, Check, GitBranch } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { requestWorkspaceImport } from "@/lib/workspace-file-import";
@@ -62,7 +62,7 @@ export function FirstRunDialog() {
   useEffect(() => {
     const show = () => {
       setReplay(Boolean(localStorage.getItem(FIRST_RUN_STORAGE_KEY) || useEditorStore.getState().tabs.length));
-      confirm(false);
+      confirm(true);
       setError("");
       setStep(0);
       setOpen(true);
@@ -100,21 +100,19 @@ export function FirstRunDialog() {
         <DialogHeader>
           <DialogTitle className="setup-heading">{["Where will your notes live?", "Make room for writing", "Open your first document"][step]}</DialogTitle>
           <DialogDescription>{[
-            "Markup saves edits on this device. Review your sync server before opening the workspace.",
+            "Choose where to save your notes. You can start writing without an account.",
             "Choose a theme to preview it here. You can change it later in Appearance.",
             "Start a note, import your files or open a Markdown file from GitHub.",
           ][step]}</DialogDescription>
         </DialogHeader>
         {step === 0 && <>
-          <button className="setup-server" aria-pressed={confirmed} onClick={() => confirm(!confirmed)}>
-            <Cloud/><span><strong>{cloud ? available ? "Markup cloud" : "Device storage" : "Workspace PostgreSQL server"}</strong>
-            {cloud && endpoint && <small className="break-all">{endpoint}</small>}
+          <button className="setup-server" aria-pressed={confirmed} onClick={() => confirm(true)}>
+            <Cloud/><span><strong>{cloud ? available ? "Sync with Markup Cloud" : "Device storage" : "Sync with your workspace"}</strong>
             <small>{!available ? "Server unavailable in this build. Continue with device storage." : isAuthenticated ? "Signed in. Sync is enabled for this account." : "Sign in to sync across devices. Until then, notes stay here."}</small></span>
             <span className="setup-check">{confirmed && <Check size={16}/>}</span>
           </button>
-          {cloud && <p className="text-xs text-muted-foreground">Self-hosted Convex requires custom sign-in, which this build doesn’t support.</p>}
+          {available && !isAuthenticated && <button className="setup-server" aria-pressed={!confirmed} onClick={() => confirm(false)}><Laptop/><span><strong>Only on this device</strong><small>Keep notes here until you sign in. Clearing browser data may erase them.</small></span><span className="setup-check">{!confirmed && <Check size={16}/>}</span></button>}
           <div className="flex flex-wrap gap-2">
-          {available && !isAuthenticated && <Button variant="outline" onClick={() => signIn(() => window.location.reload())}><LogIn/> Sign in to sync</Button>}
           {isTauri() && <Button variant="outline" onClick={() => void chooseSyncFolder().catch(() => setError("Couldn’t open the folder picker. Try again."))}><FolderOpen/> {localSyncFolder ? "Change local folder" : "Choose local folder"}</Button>}
           </div>
           {localSyncFolder && <small className="break-all">{localSyncFolder}</small>}
@@ -137,7 +135,7 @@ export function FirstRunDialog() {
         </>}
         {step === 2 && <>
           <div className="setup-action-list">
-            <button onClick={() => { close(); document.dispatchEvent(new Event("markup-github")); }}><GitBranch size={20}/><span><strong>Open a GitHub repository</strong><small>Edit a public repository’s Markdown and export your changes.</small></span></button>
+            <button onClick={() => { close(); useEditorStore.getState().navigate("github"); }}><GitBranch size={20}/><span><strong>Open a GitHub repository</strong><small>Edit a public repository’s Markdown and export your changes.</small></span></button>
             <button onClick={() => { close(); useEditorStore.getState().createTabFromTemplate("blank"); }}><FileText size={20} /><span><strong>Write your first note</strong><small>A blank page, ready for whatever is on your mind.</small></span></button>
             <button onClick={() => { close(); requestWorkspaceImport(); }}><Upload size={20} /><span><strong>Bring your files</strong><small>Import notes, PDFs, boards, and more from your device.</small></span></button>
             <button onClick={() => { close(); document.dispatchEvent(new CustomEvent("open-settings", { detail: { open: true, section: "guide" } })); }}><BookOpen size={20} /><span><strong>Learn as you go</strong><small>Find writing tips and keyboard shortcuts in the guide.</small></span></button>
@@ -149,11 +147,15 @@ export function FirstRunDialog() {
       <DialogFooter className="setup-footer">
         {step > 0 && <Button variant="ghost" onClick={() => setStep(step - 1)}><ChevronLeft/> Back</Button>}
         {step === 2 ? <Button onClick={close}>Explore workspace</Button> :
-          <Button disabled={!step && !confirmed} onClick={() => {
-            if (!step && cloud) useEditorStore.getState().setServerMode("online");
+          <Button onClick={() => {
+            if (!step && cloud && confirmed) useEditorStore.getState().setServerMode("online");
+            if (!step && available && confirmed && !isAuthenticated) {
+              void signIn(() => window.location.reload());
+              return;
+            }
             setError("");
             setStep(step + 1);
-          }}>{step === 0 ? available ? "Confirm server" : "Continue on this device" : "Continue"} <ChevronRight/></Button>}
+          }}>{step === 0 ? available && confirmed ? isAuthenticated ? "Continue with cloud" : "Sign in to sync" : "Continue on this device" : "Continue"} <ChevronRight/></Button>}
       </DialogFooter>
     </DialogContent>
   </Dialog>;
