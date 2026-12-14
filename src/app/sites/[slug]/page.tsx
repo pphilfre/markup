@@ -7,6 +7,7 @@ import { useDbQuery } from "@/lib/db-hooks";
 import { useAuthState } from "@/components/convex-client-provider";
 import { PublicThemeMenu } from "@/components/shell/public-theme-menu";
 import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
@@ -271,7 +272,7 @@ function PublishedSiteContent({ slug, userId, loggedIn }: { slug: string; userId
       <main className="flex-1 min-h-0 overflow-auto mx-auto max-w-4xl px-4 py-8">
         <article className="markdown-body">
           <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkMath]}
+            remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
             rehypePlugins={[rehypeHighlight, rehypeKatex]}
             components={components}
           >

@@ -4,6 +4,7 @@ import { useEditorStore as linkedDocumentStore } from "@/lib/store";
 
 import React, { useMemo, useRef, useState, useEffect, useCallback, isValidElement, cloneElement } from "react";
 import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
@@ -298,7 +299,7 @@ export function MarkdownPreviewStandalone({
   return (
     <article className="markdown-body mx-auto max-w-3xl px-8 py-6">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
         rehypePlugins={[rehypeHighlight, rehypeKatex]}
         components={components}
       >

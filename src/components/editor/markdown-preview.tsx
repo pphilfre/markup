@@ -3,6 +3,7 @@ import { resolveDocumentLink } from "@/lib/document-links";
 
 import React, { useMemo, useCallback, useEffect, useRef, useState, isValidElement, cloneElement } from "react";
 import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkSupersub from "remark-supersub";
@@ -447,7 +448,8 @@ export function MarkdownPreview({
   const renderedDocument = (
     <ReactMarkdown
           remarkPlugins={[
-            [remarkGfm, { singleTilde: false, breaks: true }],
+            [remarkGfm, { singleTilde: false }],
+            remarkBreaks,
             remarkMath,
             remarkSupersub,
             remarkDefinitionList,

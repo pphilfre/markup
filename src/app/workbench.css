@@ -2319,3 +2319,9 @@
   #markup-app-root :is(.cm-editor .cm-content,.markdown-live-input,input,textarea,select),[data-slot=dialog-content] :is(input,textarea,select) { font-size: max(16px,1em) !important; }
   .compact-actions .app-context-row { min-height: 38px; }
 }
+
+.settings-content .radix-themes.woswidgets-root { min-height: 0; min-block-size: 0; }
+.navigator-brand .navigator-account { width: 32px; height: 32px; padding: 0; flex: none; border-radius: 50%; }
+.profile-thumbnail { display: grid; place-items: center; flex: none; width: 64px; height: 64px; overflow: hidden; border-radius: 50%; background: var(--accent); font-size: 24px; }
+img.markup-avatar { display: block; width: 100%; height: 100%; max-width: 64px; max-height: 64px; object-fit: cover; border-radius: 50%; }
+.navigator-account img.markup-avatar { width: 32px; height: 32px; }

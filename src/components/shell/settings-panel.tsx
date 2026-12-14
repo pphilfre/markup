@@ -4,6 +4,7 @@ import { SidebarPreferences } from "../workspace/navigator";
 
 import { useState, useEffect, useRef, useCallback, useId, useMemo } from "react";
 import {
+  Cable,
   Settings,
   Check,
   Plus,
@@ -52,7 +53,7 @@ import packageJson from "../../../package.json";
 // Sidebar sections
 // ---------------------------------------------------------------------------
 
-type SectionId = "general" | "user" | "appearance" | "typography" | "markdown" | "editing" | "guide" | "privacy" | "data" | "about" | "updates" | "server";
+type SectionId = "mcp" | "general" | "user" | "appearance" | "typography" | "markdown" | "editing" | "guide" | "privacy" | "data" | "about" | "updates" | "server";
 
 const SECTIONS: { id: SectionId; label: string; icon: typeof Settings; group: string }[] = [
   { id: "general", label: "General", icon: Palette, group: "Preferences" },
@@ -62,6 +63,7 @@ const SECTIONS: { id: SectionId; label: string; icon: typeof Settings; group: st
   { id: "markdown", label: "Markdown & rendering", icon: FileText, group: "Editor" },
   { id: "guide", label: "Guide & shortcuts", icon: BookOpenText, group: "Editor" },
   { id: "user", label: "Account", icon: User, group: "Workspace & account" },
+  { id: "mcp", label: "AI connections (MCP)", icon: Cable, group: "Workspace & account" },
   { id: "privacy", label: "Privacy & security", icon: Lock, group: "Workspace & account" },
   { id: "data", label: "Files & storage", icon: Database, group: "Workspace & account" },
   { id: "server", label: "Server", icon: Server, group: "Application" },
@@ -421,11 +423,7 @@ function UserSection({ initialTab }: { initialTab?: "profile" | "sessions" | "se
 
   return (
     <div className="space-y-4">
-      <div>
-        <p className="text-xs text-muted-foreground mb-3">
-          Manage your profile, sessions, and security settings
-        </p>
-      </div>
+
 
       {/* Tab bar */}
       <div className="flex border-b border-border">
@@ -2036,6 +2034,7 @@ export function SettingsPanel() {
           reset={requestReset}
         />
       )}
+      {activeSection === "mcp" && (isAuthenticated ? <AccountTools settings="mcp"/> : <div className="settings-account-entry"><p>Sign in to connect an assistant to your workspace.</p><Button onClick={() => signIn(() => window.location.reload())}>Sign in</Button></div>)}
       {activeSection === "user" && (
         isAuthenticated ? <UserSection
           key={userTabOverride ?? "user"}
